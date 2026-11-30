@@ -52,6 +52,10 @@ fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) 
         } else BarWindow.initial(bars.size)
     }
 
+    val market = position?.market
+    val backgroundBands = remember(bars, market, intraday, colors.background) {
+        sessionBackgroundBands(bars, market, intraday, colors.background)
+    }
     val title = "${position?.symbol ?: ""} · ${tf.label}"
     CandlestickCanvasChart(
         bars = bars,
@@ -62,6 +66,7 @@ fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) 
         overlays = overlays,
         intraday = intraday,
         initialWindow = initialWindow,
+        backgroundBands = backgroundBands,
     )
 }
 

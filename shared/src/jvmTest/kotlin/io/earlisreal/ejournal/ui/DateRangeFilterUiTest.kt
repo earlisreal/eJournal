@@ -111,15 +111,16 @@ class DateRangeFilterUiTest {
             open()
             val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
             val month = monthName(today.month.number)
-            scene.nodes().single { it.text().endsWith("$month 1, ${today.year}") }.click()
+            // A range starting after the first cannot be mistaken for the Month preset.
+            scene.nodes().single { it.text().endsWith("$month 2, ${today.year}") }.click()
             frame()
             assertFalse(selected("Month"))
             assertTrue(SemanticsProperties.Disabled in scene.nodes().single { it.text() == "Apply" }.config)
-            scene.nodes().single { it.text().endsWith("$month 2, ${today.year}") }.click()
+            scene.nodes().single { it.text().endsWith("$month 3, ${today.year}") }.click()
             frame()
             click("Apply")
             assertEquals(
-                DateRangePreset.CUSTOM to DateRange(LocalDate(today.year, today.month, 1), LocalDate(today.year, today.month, 2)),
+                DateRangePreset.CUSTOM to DateRange(LocalDate(today.year, today.month, 2), LocalDate(today.year, today.month, 3)),
                 changes.last(),
             )
 

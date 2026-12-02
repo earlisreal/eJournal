@@ -1,28 +1,27 @@
 package io.earlisreal.ejournal.ui.chart.canvas
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import io.github.earlisreal.wickplot.ChartColors
+import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.theme.AppColors
 
-/**
- * Bridges the app theme onto the chart library's [ChartColors]. Kept in the app (not the library) so
- * the library stays theme-agnostic; the trade-marker diamonds are fixed pastels, not theme colours.
- */
-fun chartColorsFrom(c: AppColors): ChartColors = ChartColors(
-    background = c.contentBackground,
-    grid = c.textMuted.copy(alpha = 0.12f),
-    up = c.candleUp,
-    down = c.candleDown,
-    axisText = c.textMuted,
-    axisLine = c.border,
-    crosshair = c.textPrimary.copy(alpha = 0.55f),
-    legendBg = c.surface.copy(alpha = 0.92f),
-    legendText = c.textPrimary,
-    // Pastel green / pink diamonds (theme-independent). The 0.8 fill alpha + dark border are applied
-    // by the renderer.
-    buyMarker = Color(0xFFA5D6A7),
-    sellMarker = Color(0xFFF48FB1),
-    // Punchier profit-green (not the muted candleUp) so the overlay line reads distinctly over the
-    // up-candles rather than blending in.
-    overlay = c.profit,
-)
+/** Bridges the app theme and position direction onto the chart library's [ChartColors]. */
+fun chartColorsFrom(c: AppColors, direction: TradeDirection = TradeDirection.LONG): ChartColors {
+    val dark = c.contentBackground.luminance() < 0.5f
+    return ChartColors(
+        background = if (dark) Color(0xFF131722) else Color.White,
+        grid = (if (dark) Color(0xFFF0F3FA) else Color(0xFF2A2E39)).copy(alpha = 0.06f),
+        up = Color(0xFF089981),
+        down = Color(0xFFF23645),
+        axisText = if (dark) Color(0xFFD1D4DC) else Color(0xFF131722),
+        axisLine = if (dark) Color(0xFF2A2E39) else Color(0xFFE0E3EB),
+        crosshair = Color(0xFF787B86),
+        legendBg = (if (dark) Color(0xFF1E222D) else Color.White).copy(alpha = 0.92f),
+        legendText = if (dark) Color(0xFFD1D4DC) else Color(0xFF131722),
+        // Each chart shows one Position, so a sell opens a short or closes a long.
+        buyMarker = Color(0xFFA5D6A7),
+        sellMarker = if (direction == TradeDirection.SHORT) Color(0xFF2196F3) else Color(0xFFF48FB1),
+        overlay = c.profit,
+    )
+}

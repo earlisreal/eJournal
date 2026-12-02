@@ -1,6 +1,6 @@
 package io.earlisreal.ejournal.ui.chart.canvas
 
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.Timeframe
 import io.earlisreal.ejournal.domain.model.Market
@@ -24,15 +24,15 @@ class SessionBackgroundBandsTest {
 
     @Test
     fun `bands use only available candle slots and one shade per theme`() {
-        val light = lightAppColors.contentBackground
-        val dark = darkAppColors.contentBackground
         val expectedRanges = listOf(0 to 2, 3 to 4, 6 to 7)
-        for (background in listOf(light, dark)) {
-            val bands = sessionBackgroundBands(bars, Market.US_STOCKS, true, background)
+        val themes = listOf(
+            lightAppColors to Color(0xFF787B86).copy(alpha = 0.06f),
+            darkAppColors to Color(0xFFF0F3FA).copy(alpha = 0.05f),
+        )
+        for ((theme, expectedTint) in themes) {
+            val bands = sessionBackgroundBands(bars, Market.US_STOCKS, true, chartColorsFrom(theme).background)
             assertEquals(expectedRanges, bands.map { it.startIndex to it.endIndexExclusive })
-            val tint = bands.map { it.color }.distinct().single()
-            if (background == light) assertTrue(tint.luminance() < light.luminance())
-            else assertTrue(tint.luminance() > dark.luminance())
+            assertEquals(expectedTint, bands.map { it.color }.distinct().single())
         }
     }
 

@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import io.github.earlisreal.wickplot.BarWindow
 import io.github.earlisreal.wickplot.CandlestickCanvasChart
+import io.github.earlisreal.wickplot.ChartAppearance
 import io.github.earlisreal.wickplot.ChartInitialView
 import io.github.earlisreal.wickplot.LineOverlay
 import io.github.earlisreal.wickplot.LinePoint
@@ -15,6 +16,7 @@ import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.VwapPoint
 import io.earlisreal.ejournal.domain.model.Action
 import io.earlisreal.ejournal.domain.model.ClosedPosition
+import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.theme.AppTheme
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisState
 import kotlinx.datetime.TimeZone
@@ -27,7 +29,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Maps [AnalysisState] onto the plain data the native [CandlestickCanvasChart] draws, and bridges the
  * app theme onto the chart's colours. This is the production entry point for the Analysis screen's
- * chart — all eJournal-specific coupling lives here so the `:chart-canvas` library stays generic.
+ * chart. The adapter supplies eJournal's chart appearance and review data to wickplot.
  */
 @Composable
 fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) {
@@ -35,9 +37,19 @@ fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) 
     val position = state.position
     val tf = state.activeTimeframe
     val intraday = tf in INTRADAY
+    val appearance = remember(tf) {
+        ChartAppearance(
+            reservedVolumeFraction = 0.25f,
+            compactCandles = true,
+            adaptiveTimeAxis = true,
+            timeAxisSeconds = tf == ChartTimeframe.TEN_SEC,
+            showMarkerOutline = false,
+        )
+    }
 
     val appColors = AppTheme.colors
-    val colors = remember(appColors) { chartColorsFrom(appColors) }
+    val direction = position?.direction ?: TradeDirection.LONG
+    val colors = remember(appColors, direction) { chartColorsFrom(appColors, direction) }
 
     // Precompute the derived overlays once per data load, not per frame.
     val markers = remember(bars, position, tf) { if (position != null) markersFor(position, bars, tf) else emptyList() }
@@ -67,6 +79,7 @@ fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) 
         intraday = intraday,
         initialWindow = initialWindow,
         backgroundBands = backgroundBands,
+        appearance = appearance,
     )
 }
 

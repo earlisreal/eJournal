@@ -1,7 +1,7 @@
 package io.earlisreal.ejournal.ui.chart.canvas
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.isUsEquityExtendedHours
 import io.earlisreal.ejournal.domain.model.Market
@@ -15,7 +15,11 @@ internal fun sessionBackgroundBands(
 ): List<BackgroundBand> {
     if (market != Market.US_STOCKS || !intraday) return emptyList()
 
-    val tint = lerp(chartBackground, Color.Gray, 0.12f)
+    val tint = if (chartBackground.luminance() < 0.5f) {
+        Color(0xFFF0F3FA).copy(alpha = 0.05f)
+    } else {
+        Color(0xFF787B86).copy(alpha = 0.06f)
+    }
     return buildList {
         var start: Int? = null
         for ((index, bar) in bars.withIndex()) {

@@ -20,6 +20,7 @@ kotlinx-serialization = "1.9.0"
 # brings filekit-core + JNA transitively; opens NSOpenPanel (macOS) / Win32 COM IFileOpenDialog
 # (Windows). Pulls no kotlinx-datetime, so the 0.7.1 pin above is untouched.
 filekit = "0.14.2"
+pdfbox = "3.0.8"
 # wickplot — the trade chart, extracted from this app into its own library (github.com/earlisreal/wickplot).
 wickplot = "0.1.4"
 
@@ -47,6 +48,7 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 filekit-dialogs = { module = "io.github.vinceglb:filekit-dialogs", version.ref = "filekit" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 
 [plugins]
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }

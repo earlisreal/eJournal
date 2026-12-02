@@ -72,6 +72,7 @@ import io.earlisreal.ejournal.domain.model.Tag
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.defaultTagColors
 import io.earlisreal.ejournal.ui.chart.canvas.CandlestickCanvasChart
+import io.earlisreal.ejournal.ui.components.AppTextButton
 import io.earlisreal.ejournal.ui.components.EmptyState
 import io.earlisreal.ejournal.ui.components.ColumnVerticalScrollbar
 import io.earlisreal.ejournal.ui.components.LoadingIndicator
@@ -114,6 +115,7 @@ fun AnalysisScreen(
     sourceDestination: Destination? = null,
     onBack: (() -> Unit)? = null,
     onTagDeleted: (Long) -> Unit = {},
+    onPrint: ((ClosedPosition, ChartTimeframe) -> Unit)? = null,
 ) {
     val vm = viewModel { AnalysisViewModel(marketDataRepository) }
     val state by vm.state.collectAsState()
@@ -423,6 +425,9 @@ fun AnalysisScreen(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        if (position != null && onPrint != null) {
+                            AppTextButton("Print chart…", { onPrint(position, state.activeTimeframe) })
+                        }
                     }
                 }
 

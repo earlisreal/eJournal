@@ -44,6 +44,7 @@ fun TradeLogsScreen(
     filter: FilterState,
     onAnalyze: (ClosedPosition, List<ClosedPosition>) -> Unit = { _, _ -> },
     onTagDeleted: (Long) -> Unit = {},
+    onPrint: ((List<ClosedPosition>) -> Unit)? = null,
 ) {
     val vm = viewModel { TradeLogsViewModel(positionTags, tagRepository) }
     val state by vm.state.collectAsState()
@@ -69,6 +70,7 @@ fun TradeLogsScreen(
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TradeLogsSummary(state.positions, symbol, modifier = Modifier.weight(1f))
+                        if (onPrint != null) AppTextButton(text = "Print charts…", onClick = { onPrint(state.positions) })
                         AppTextButton(text = "Manage tags", onClick = { showTagManager = true })
                     }
                     TradeLogsTable(

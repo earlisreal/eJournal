@@ -42,12 +42,13 @@ fun ReportsScreen(
     onSelectTag: (Long) -> Unit = {},
     onAnalyze: (ClosedPosition, List<ClosedPosition>) -> Unit = { _, _ -> },
     onTagDeleted: (Long) -> Unit = {},
+    onPrint: ((List<ClosedPosition>) -> Unit)? = null,
 ) {
     val vm = viewModel { ReportsViewModel(positionTags, tagRepository) }
     val state by vm.state.collectAsState()
     var manageTags by remember { mutableStateOf(false) }
     LaunchedEffect(filter, refreshOnStartup, refreshRevision) { vm.load(filter) }
-    ReportsContent(state, filter, vm, onSelectTag, onAnalyze, onManageTags = { manageTags = true })
+    ReportsContent(state, filter, vm, onSelectTag, onAnalyze, onManageTags = { manageTags = true }, onPrint = onPrint)
     if (manageTags) filter.portfolio?.let { portfolio ->
         TagManagerDialog(tagRepository = tagRepository, portfolioId = portfolio.id, portfolioName = portfolio.name,
             onChanged = vm::refresh, onTagDeleted = onTagDeleted, onDismiss = { manageTags = false })
@@ -63,6 +64,7 @@ internal fun ReportsContent(
     onSelectTag: (Long) -> Unit = {},
     onAnalyze: (ClosedPosition, List<ClosedPosition>) -> Unit = { _, _ -> },
     onManageTags: () -> Unit = {},
+    onPrint: ((List<ClosedPosition>) -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
     val portfolio = filter.portfolio
@@ -129,6 +131,9 @@ internal fun ReportsContent(
                                     Text("${state.grouping.label} / ${bucket.positions.size} Positions. Select a Position to open Analysis.", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
                                 }
                                 AppTextButton("All groups", { vm.select(null) })
+                                if (onPrint != null && state.cohort.isNotEmpty()) {
+                                    AppTextButton("Print charts…", { onPrint(state.cohort) })
+                                }
                                 AppTextButton("Manage Tags", onManageTags)
                             }
                             if (temporal) {

@@ -29,6 +29,8 @@ import io.earlisreal.ejournal.domain.moomoo.MoomooClient
 import io.earlisreal.ejournal.domain.parser.TransactionParser
 import io.earlisreal.ejournal.domain.tradezero.TradeZeroClient
 import io.earlisreal.ejournal.domain.update.UpdateManager
+import io.earlisreal.ejournal.ui.printing.TradePrintDialog
+import io.earlisreal.ejournal.ui.printing.TradePrintRequest
 import io.earlisreal.ejournal.ui.screen.AnalysisScreen
 import io.earlisreal.ejournal.ui.screen.CalendarScreen
 import io.earlisreal.ejournal.ui.screen.DashboardScreen
@@ -77,6 +79,7 @@ fun App(
     var disclosureUpdateChecksEnabled by remember { mutableStateOf(settingsRepository.getAutomaticUpdateChecksEnabled()) }
     var importRevision by remember { mutableStateOf(0) }
     var startupChangedPortfolioIds by remember { mutableStateOf(emptySet<Long>()) }
+    var tradePrint by remember { mutableStateOf<TradePrintRequest?>(null) }
 
     val systemDark = isSystemInDarkTheme()
 
@@ -137,6 +140,7 @@ fun App(
                 filter = filter,
                 onAnalyze = nav.onAnalyze,
                 onTagDeleted = nav.onTagDeleted,
+                onPrint = { tradePrint = TradePrintRequest(it.toList(), selectPositions = true) },
             )
             Destination.IMPORT -> ImportScreen(
                 transactionRepository = transactionRepository,
@@ -160,6 +164,7 @@ fun App(
                 onSelectTag = nav.onSelectTag,
                 onAnalyze = nav.onAnalyze,
                 onTagDeleted = nav.onTagDeleted,
+                onPrint = { tradePrint = TradePrintRequest(it.toList(), selectPositions = true) },
             )
             Destination.ANALYSIS -> AnalysisScreen(
                 positions = nav.analysisPositions,
@@ -178,6 +183,7 @@ fun App(
                 sourceDestination = nav.analysisSource,
                 onBack = nav.onBackFromAnalysis,
                 onTagDeleted = nav.onTagDeleted,
+                onPrint = { position, timeframe -> tradePrint = TradePrintRequest(listOf(position), timeframe) },
             )
             Destination.SETTINGS -> SettingsScreen(
                 themeMode = nav.themeMode,
@@ -189,5 +195,6 @@ fun App(
                 updateManager = updateManager,
             )
         }
+        tradePrint?.let { TradePrintDialog(it, marketDataRepository) { tradePrint = null } }
     }
 }

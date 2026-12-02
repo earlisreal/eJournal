@@ -39,6 +39,7 @@ kotlin {
             // both. This replaced JavaFX FileChooser, letting the JavaFX dependency be dropped
             // entirely (no more org.openjfx jars, native classifiers, or FX-toolkit lifecycle).
             implementation(libs.filekit.dialogs)
+            implementation(libs.pdfbox)
         }
         jvmTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)

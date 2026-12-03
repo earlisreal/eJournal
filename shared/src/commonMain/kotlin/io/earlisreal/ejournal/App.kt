@@ -195,6 +195,6 @@ fun App(
                 updateManager = updateManager,
             )
         }
-        tradePrint?.let { TradePrintDialog(it, marketDataRepository) { tradePrint = null } }
+        tradePrint?.let { TradePrintDialog(it, marketDataRepository, settingsRepository) { tradePrint = null } }
     }
 }

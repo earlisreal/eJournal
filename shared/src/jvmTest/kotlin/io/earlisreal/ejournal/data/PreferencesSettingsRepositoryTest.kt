@@ -1,5 +1,13 @@
 package io.earlisreal.ejournal.data
 
+import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
+import io.earlisreal.ejournal.ui.printing.PrintLayout
+import io.earlisreal.ejournal.ui.printing.PrintModePreferences
+import io.earlisreal.ejournal.ui.printing.PrintStyle
+import io.earlisreal.ejournal.ui.printing.PrintTimeframePreference
+import io.earlisreal.ejournal.ui.printing.TradePrintPreferences
+import io.earlisreal.ejournal.ui.printing.loadTradePrintPreferences
+import io.earlisreal.ejournal.ui.printing.saveTradePrintPreferences
 import io.earlisreal.ejournal.ui.theme.ThemeMode
 import java.util.prefs.Preferences
 import kotlin.test.AfterTest
@@ -72,5 +80,48 @@ class PreferencesSettingsRepositoryTest {
         assertEquals(false, restored.getAutomaticUpdateChecksEnabled())
         assertEquals(1, restored.getNetworkDisclosureVersion())
         assertEquals(123L, restored.getLastUpdateCheckEpochMillis())
+    }
+
+    @Test
+    fun printPreferencesRestoreBothModesAndSharedOptions() {
+        val repo = PreferencesSettingsRepository(node)
+        val analysis = PrintModePreferences(PrintLayout.FULL_PAGE, PrintTimeframePreference())
+        val selectedTrades = PrintModePreferences(PrintLayout.SIX_TRADES, PrintTimeframePreference(ChartTimeframe.ONE_MIN))
+        val style = PrintStyle(marginMm = 15, grayscale = true, showPnl = true, showMarkers = false, widerExecution = true)
+        val panels = listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+
+        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().withMode(false, analysis))
+        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().withMode(true, selectedTrades))
+        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().copy(style = style, panelTimeframes = panels))
+
+        val restored = PreferencesSettingsRepository(node).loadTradePrintPreferences()
+        assertEquals(analysis, restored.mode(false))
+        assertNull(restored.mode(false).timeframeFor(ChartTimeframe.DAILY))
+        assertEquals(selectedTrades, restored.mode(true))
+        assertEquals(ChartTimeframe.ONE_MIN, restored.mode(true).timeframeFor(null))
+        assertEquals(style, restored.style)
+        assertEquals(panels, restored.panelTimeframes)
+    }
+
+    @Test
+    fun changingOnlyPrintStyleKeepsTheOpenChartAsTheDefaultTimeframe() {
+        val repo = PreferencesSettingsRepository(node)
+        assertEquals(TradePrintPreferences(), repo.loadTradePrintPreferences())
+        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().copy(style = PrintStyle(showPnl = true)))
+
+        val restored = PreferencesSettingsRepository(node).loadTradePrintPreferences()
+        assertEquals(ChartTimeframe.FIVE_MIN, restored.mode(false).timeframeFor(ChartTimeframe.FIVE_MIN))
+        assertNull(restored.mode(false).layout)
+        assertNull(restored.mode(true).timeframeFor(null))
+    }
+
+    @Test
+    fun invalidPrintPreferencesFallBackToUsableDefaults() {
+        val repo = PreferencesSettingsRepository(node)
+        repo.setTradePrintPreferencesJson("{")
+        assertEquals(TradePrintPreferences(), repo.loadTradePrintPreferences())
+
+        repo.setTradePrintPreferencesJson("""{"panelTimeframes":["ONE_MIN"],"style":{"marginMm":0,"grayscale":true}}""")
+        assertEquals(TradePrintPreferences(style = PrintStyle(grayscale = true)), repo.loadTradePrintPreferences())
     }
 }

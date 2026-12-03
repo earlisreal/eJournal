@@ -57,6 +57,12 @@ class PreferencesSettingsRepository(
         else prefs.put(KEY_ETAPE_DB_PATH, path.trim())
     }
 
+    override fun getTradePrintPreferencesJson(): String? = prefs.get(KEY_TRADE_PRINT_PREFERENCES, null)
+
+    override fun setTradePrintPreferencesJson(json: String) {
+        prefs.put(KEY_TRADE_PRINT_PREFERENCES, json)
+    }
+
     override fun getOnlineMarketDataEnabled(): Boolean = prefs.getBoolean(KEY_ONLINE_MARKET_DATA, false)
 
     override fun setOnlineMarketDataEnabled(enabled: Boolean) {
@@ -94,6 +100,7 @@ class PreferencesSettingsRepository(
         const val KEY_TAG_MATCH = "filter_tag_match"
         const val KEY_OLD_TAG_IDS = "filter_tag_ids"
         const val KEY_ETAPE_DB_PATH = "etape_db_path"
+        const val KEY_TRADE_PRINT_PREFERENCES = "trade_print_preferences"
         const val KEY_ONLINE_MARKET_DATA = "online_market_data_enabled"
         const val KEY_UPDATE_CHECKS = "automatic_update_checks"
         const val KEY_NETWORK_DISCLOSURE_VERSION = "network_disclosure_version"

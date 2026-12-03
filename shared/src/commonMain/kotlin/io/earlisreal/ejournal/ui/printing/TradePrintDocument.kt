@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import kotlinx.serialization.Serializable
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.seconds
 
@@ -43,6 +44,7 @@ internal data class PrintMargins(val left: Float, val top: Float, val right: Flo
     constructor(points: Float) : this(points, points, points, points)
 }
 
+@Serializable
 internal data class PrintStyle(
     val marginMm: Int = 10,
     val grayscale: Boolean = false,

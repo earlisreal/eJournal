@@ -32,6 +32,9 @@ interface SettingsRepository {
     fun getEtapeDbPath(): String? = null
     fun setEtapeDbPath(path: String?) = Unit
 
+    fun getTradePrintPreferencesJson(): String? = null
+    fun setTradePrintPreferencesJson(json: String) = Unit
+
     /** Permits automatic Yahoo/Alpaca requests. Missing preferences are treated as disabled. */
     fun getOnlineMarketDataEnabled(): Boolean = false
     fun setOnlineMarketDataEnabled(enabled: Boolean) = Unit

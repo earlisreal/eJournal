@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.earlisreal.ejournal.data.repository.MarketDataRepository
+import io.earlisreal.ejournal.data.repository.SettingsRepository
 import io.earlisreal.ejournal.domain.analytics.verifiedEntryTime
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.PositionChartData
@@ -35,7 +36,12 @@ internal data class TradePrintRequest(
 )
 
 @Composable
-internal fun TradePrintDialog(request: TradePrintRequest, repository: MarketDataRepository, onClose: () -> Unit) {
+internal fun TradePrintDialog(
+    request: TradePrintRequest,
+    repository: MarketDataRepository,
+    settingsRepository: SettingsRepository,
+    onClose: () -> Unit,
+) {
     var positions by remember(request) { mutableStateOf(request.positions) }
     var selecting by remember(request) { mutableStateOf(request.selectPositions) }
     if (selecting) {
@@ -44,7 +50,10 @@ internal fun TradePrintDialog(request: TradePrintRequest, repository: MarketData
             selecting = false
         }
     } else if (positions.isNotEmpty()) {
-        TradePrintPreview(positions, { position -> positions = positions.filter { it != position } }, request, repository, onClose)
+        TradePrintPreview(
+            positions, { position -> positions = positions.filter { it != position } },
+            request, repository, settingsRepository, onClose,
+        )
     }
 }
 
@@ -101,29 +110,47 @@ private fun TradePrintPreview(
     onRemove: (ClosedPosition) -> Unit,
     request: TradePrintRequest,
     repository: MarketDataRepository,
+    settingsRepository: SettingsRepository,
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val source = remember(repository) { PositionChartData(repository, cacheReads = true) }
     val layouts = remember(request) { PrintLayout.entries.filter { request.selectPositions || it.perPage == 1 } }
-    var layout by remember(request) { mutableStateOf(if (request.selectPositions) PrintLayout.FOUR_TRADES else null) }
-    var timeframe by remember(request) { mutableStateOf(request.activeTimeframe) }
-    var style by remember { mutableStateOf(PrintStyle()) }
+    var preferences by remember(request, settingsRepository) {
+        mutableStateOf(settingsRepository.loadTradePrintPreferences())
+    }
+    var defaultLayout by remember(request) { mutableStateOf(PrintLayout.FOUR_TRADES.takeIf { request.selectPositions }) }
     var pageIndex by remember { mutableStateOf(0) }
     var pending by remember { mutableStateOf<PreparedTradePrint?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var savedPdf by remember { mutableStateOf(false) }
-    val activeLayout = layout
-    val usesTimeframe = activeLayout == PrintLayout.FULL_PAGE || (activeLayout?.perPage ?: 0) > 1
+    val mode = preferences.mode(request.selectPositions)
+    val activeLayout = mode.layout?.takeIf { it in layouts } ?: defaultLayout
+    val timeframe = mode.timeframeFor(request.activeTimeframe)
+    val style = preferences.style
+    val usesSingleTimeframe = activeLayout == PrintLayout.FULL_PAGE || (activeLayout?.perPage ?: 0) > 1
+
+    fun savePreferences(updated: TradePrintPreferences) {
+        settingsRepository.saveTradePrintPreferences(updated)
+        preferences = updated
+    }
+
+    fun saveMode(updated: PrintModePreferences) {
+        savePreferences(preferences.withMode(request.selectPositions, updated))
+    }
+
+    fun saveStyle(updated: PrintStyle) {
+        savePreferences(preferences.copy(style = updated))
+    }
 
     LaunchedEffect(request) {
-        if (layout == null) {
+        if (activeLayout == null) {
             val position = positions.first()
             val canUseDual = usualPrintTimeframe(position) == ChartTimeframe.ONE_MIN && withContext(Dispatchers.IO) {
                 loadPrintPages(listOf(position), PrintLayout.DUAL_PORTRAIT, null, source).single().all { it.bars.isNotEmpty() }
             }
-            layout = if (canUseDual) PrintLayout.DUAL_PORTRAIT else PrintLayout.FULL_PAGE
+            defaultLayout = if (canUseDual) PrintLayout.DUAL_PORTRAIT else PrintLayout.FULL_PAGE
         }
     }
 
@@ -221,30 +248,33 @@ private fun TradePrintPreview(
                     ) {
                         val editable = !busy && pending == null
                         PrintChoice("Layout", activeLayout?.label ?: "Choosing layout…", layouts, { it.label }, editable && activeLayout != null) {
-                            layout = it
+                            saveMode(mode.copy(layout = it))
                             pageIndex = 0
                         }
-                        if (usesTimeframe) {
+                        if (usesSingleTimeframe) {
                             val choices = listOf<ChartTimeframe?>(null) + ChartTimeframe.entries
-                            PrintChoice("Timeframe", timeframe.printLabel(), choices, { it.printLabel() }, editable) { timeframe = it }
+                            PrintChoice("Timeframe", timeframe.printLabel(), choices, { it.printLabel() }, editable) {
+                                saveMode(mode.copy(timeframe = PrintTimeframePreference(it)))
+                            }
                         }
                         if (activeLayout == PrintLayout.DUAL_LANDSCAPE) {
-                            PrintToggle("Wider 10s chart", style.widerExecution, editable) { style = style.copy(widerExecution = it) }
+                            PrintToggle("Wider 10s chart", style.widerExecution, editable) { saveStyle(style.copy(widerExecution = it)) }
                         }
-                        PrintChoice("Margins", "${style.marginMm} mm", listOf(5, 10, 15), { "$it mm" }, editable) { style = style.copy(marginMm = it) }
+                        PrintChoice("Margins", "${style.marginMm} mm", printMarginOptions, { "$it mm" }, editable) {
+                            saveStyle(style.copy(marginMm = it))
+                        }
                         PrintChoice("Chart theme", if (style.grayscale) "Grayscale" else "Light", listOf(false, true), { if (it) "Grayscale" else "Light" }, editable) {
-                            style = style.copy(grayscale = it)
+                            saveStyle(style.copy(grayscale = it))
                         }
-                        PrintToggle("Show P&L", style.showPnl, editable) { style = style.copy(showPnl = it) }
-                        PrintToggle("Show entry/exit markers", style.showMarkers, editable) { style = style.copy(showMarkers = it) }
+                        PrintToggle("Show P&L", style.showPnl, editable) { saveStyle(style.copy(showPnl = it)) }
+                        PrintToggle("Show entry/exit markers", style.showMarkers, editable) { saveStyle(style.copy(showMarkers = it)) }
 
                         val charts = pages?.getOrNull(visiblePage).orEmpty()
                         val missing = charts.filter { it.unavailable != null }
                         if (!busy && pending == null && missing.any { it.timeframe == ChartTimeframe.TEN_SEC } &&
                             charts.any { it.timeframe == ChartTimeframe.ONE_MIN && it.bars.isNotEmpty() }
                         ) TextButton(onClick = {
-                            layout = PrintLayout.FULL_PAGE
-                            timeframe = ChartTimeframe.ONE_MIN
+                            saveMode(PrintModePreferences(PrintLayout.FULL_PAGE, PrintTimeframePreference(ChartTimeframe.ONE_MIN)))
                         }) { Text("Use full-page 1m") }
                         if (request.selectPositions && positions.size > 1) {
                             missing.map { it.position }.distinct().forEach { position ->

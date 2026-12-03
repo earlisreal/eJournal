@@ -25,7 +25,7 @@ com.github.hypfvieh:dbus-java-core:5.2.0
 com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.2.0
 commons-logging:commons-logging:1.4.0
 eJournal:shared-jvm:unspecified
-io.github.earlisreal:wickplot-jvm:0.1.4
+io.github.earlisreal:wickplot-jvm:0.1.5
 io.github.vinceglb:filekit-core-jvm:0.14.2
 io.github.vinceglb:filekit-dialogs-jvm:0.14.2
 io.ktor:ktor-client-cio-jvm:3.2.0

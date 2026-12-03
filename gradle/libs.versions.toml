@@ -22,7 +22,7 @@ kotlinx-serialization = "1.9.0"
 filekit = "0.14.2"
 pdfbox = "3.0.8"
 # wickplot — the trade chart, extracted from this app into its own library (github.com/earlisreal/wickplot).
-wickplot = "0.1.4"
+wickplot = "0.1.5"
 
 [libraries]
 wickplot = { module = "io.github.earlisreal:wickplot", version.ref = "wickplot" }

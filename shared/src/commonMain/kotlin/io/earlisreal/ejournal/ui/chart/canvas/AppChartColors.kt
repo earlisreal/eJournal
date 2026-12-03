@@ -17,7 +17,7 @@ fun chartColorsFrom(c: AppColors, direction: TradeDirection = TradeDirection.LON
         axisText = if (dark) Color(0xFFD1D4DC) else Color(0xFF131722),
         axisLine = if (dark) Color(0xFF2A2E39) else Color(0xFFE0E3EB),
         crosshair = Color(0xFF787B86),
-        legendBg = (if (dark) Color(0xFF1E222D) else Color.White).copy(alpha = 0.92f),
+        legendBg = Color.Transparent,
         legendText = if (dark) Color(0xFFD1D4DC) else Color(0xFF131722),
         // Each chart shows one Position, so a sell opens a short or closes a long.
         buyMarker = Color(0xFFA5D6A7),

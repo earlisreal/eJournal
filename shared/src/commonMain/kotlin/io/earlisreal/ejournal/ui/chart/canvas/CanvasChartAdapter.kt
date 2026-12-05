@@ -21,10 +21,6 @@ import io.earlisreal.ejournal.ui.theme.AppTheme
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisState
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Maps [AnalysisState] onto the plain data the native [CandlestickCanvasChart] draws, and bridges the
@@ -109,15 +105,5 @@ private fun vwapFor(bars: List<Bar>, vwap: List<VwapPoint>): List<LinePoint> {
         if (idx < 0) null else LinePoint(barIndex = idx, value = p.value)
     }
 }
-
-private val ChartTimeframe.barDuration: Duration
-    get() = when (this) {
-        ChartTimeframe.TEN_SEC -> 10.seconds
-        ChartTimeframe.ONE_MIN -> 1.minutes
-        ChartTimeframe.FIVE_MIN -> 5.minutes
-        ChartTimeframe.FIFTEEN_MIN -> 15.minutes
-        ChartTimeframe.DAILY -> 1.days
-        ChartTimeframe.WEEKLY -> 7.days
-    }
 
 private val UTC = TimeZone.UTC

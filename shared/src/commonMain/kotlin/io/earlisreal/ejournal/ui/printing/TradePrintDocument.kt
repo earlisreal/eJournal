@@ -19,6 +19,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.serialization.Serializable
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 internal enum class PrintLayout(val label: String, val columns: Int = 1, val rows: Int = 1) {
@@ -122,8 +123,11 @@ internal suspend fun loadPrintPages(
         return try {
             val raw = if (tf == ChartTimeframe.TEN_SEC) source.nativeTenSecondBars(position) else source.bars(position, tf)
             val dates = position.entryDatetime.date..position.exitDatetime.date
-            val bars = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf).bars else emptyList()
             val mode = if (tf == ChartTimeframe.DAILY || tf == ChartTimeframe.WEEKLY) TradeFramingMode.CALENDAR else TradeFramingMode.INTRADAY
+            val aggregated = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf).bars else emptyList()
+            val bars = if (mode == TradeFramingMode.INTRADAY) {
+                aggregated.throughContiguousExitContext(position, tf.barDuration)
+            } else aggregated
             val window = ChartInitialView.forTrade(bars, position.entryDatetime, position.exitDatetime, mode)
             PrintChart(position, tf, bars, window, unavailable = "${tf.label} data unavailable".takeIf { bars.isEmpty() })
         } catch (e: CancellationException) {
@@ -154,6 +158,23 @@ internal suspend fun loadPrintPages(
             page.map { chart(it, timeframe ?: usualPrintTimeframe(it)) }
         }
     }
+}
+
+private fun List<Bar>.throughContiguousExitContext(position: ClosedPosition, barDuration: Duration): List<Bar> {
+    var last = indexOfLast { it.timestamp <= position.exitDatetime }
+    val exitBar = getOrNull(last) ?: return emptyList()
+    if (exitBar.timestamp.date < position.entryDatetime.date) return emptyList()
+
+    val exit = position.exitDatetime.toInstant(TimeZone.UTC)
+    var nextTime = exitBar.timestamp.toInstant(TimeZone.UTC) + barDuration
+    // When the exit candle is missing, stop at the last bar before the exit.
+    if (exit < nextTime) {
+        while (last < lastIndex && this[last + 1].timestamp.toInstant(TimeZone.UTC) == nextTime) {
+            last++
+            nextTime += barDuration
+        }
+    }
+    return subList(0, last + 1)
 }
 
 private fun PrintChart.snapshot(stage: String, time: LocalDateTime, after: Boolean = false): PrintChart {

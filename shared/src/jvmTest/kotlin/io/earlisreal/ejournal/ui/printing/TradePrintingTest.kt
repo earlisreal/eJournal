@@ -12,6 +12,7 @@ import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.Transaction
+import io.earlisreal.ejournal.ui.chart.canvas.markersFor
 import java.awt.image.BufferedImage
 import java.awt.print.Printable
 import java.io.File
@@ -75,6 +76,63 @@ class TradePrintingTest {
         val unverified = position.copy(transactions = position.transactions.map { it.copy(verifiedExecutionInstant = null) })
         val unverifiedCharts = loadPrintPages(listOf(unverified), PrintLayout.SEQUENCE, null, source).single()
         assertTrue(unverifiedCharts.drop(1).all { it.unavailable == "Execution time unverified" })
+    }
+
+    @Test fun tenSecondChartsKeepAllFillsAndStopAtTheFirstPostExitGap() = runBlocking {
+        val position = fixture()
+        val cutoff = LocalDateTime(2026, 10, 12, 9, 30, 20)
+        val missing = setOf(LocalDateTime(2026, 10, 12, 9, 30), LocalDateTime(2026, 10, 12, 9, 30, 30))
+        val source = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
+            timeframe == Timeframe.TEN_SECONDS && time in missing
+        }))
+        val charts = loadPrintPages(listOf(position), PrintLayout.SEQUENCE, null, source).single()
+        for (chart in charts.drop(1)) {
+            assertEquals(cutoff, chart.bars.last().timestamp)
+            assertEquals(position.transactions.size, markersFor(position, chart.bars, chart.timeframe).size)
+        }
+        val after = charts.last()
+        assertEquals(cutoff, after.bars[after.window.startIndex].timestamp)
+        assertEquals(1, after.window.visibleBars)
+
+        val immediateGap = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
+            timeframe == Timeframe.TEN_SECONDS && time == cutoff
+        }))
+        val afterGap = loadPrintPages(listOf(position), PrintLayout.SEQUENCE, null, immediateGap).single().last()
+        assertTrue(afterGap.bars.isEmpty())
+        assertEquals("No 10s data after exit", afterGap.unavailable)
+    }
+
+    @Test fun gapsFollowThePrintedTimeframeAfterAggregation() = runBlocking {
+        val position = fixture()
+        val missingMinute = LocalDateTime(2026, 10, 12, 9, 32)
+        val missingRange = LocalDateTime(2026, 10, 12, 9, 40)..LocalDateTime(2026, 10, 12, 9, 59)
+        val source = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
+            timeframe == Timeframe.ONE_MINUTE && (time == missingMinute || time in missingRange)
+        }), cacheReads = true)
+        val charts = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.FIFTEEN_MIN).map { timeframe ->
+            loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, timeframe, source).single().single()
+        }
+        assertEquals(
+            listOf(31, 35, 30).map { LocalDateTime(2026, 10, 12, 9, it) },
+            charts.take(3).map { it.bars.last().timestamp },
+        )
+        for (timeframe in listOf(ChartTimeframe.DAILY, ChartTimeframe.WEEKLY)) {
+            val chart = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, timeframe, source).single().single()
+            assertTrue(chart.bars.last().timestamp.date > position.exitDatetime.date)
+        }
+    }
+
+    @Test fun missingExitCandleStopsAtTheLastAvailableBarOnTheTradeDates() = runBlocking {
+        val position = fixture()
+        val exitCandle = LocalDateTime(2026, 10, 12, 9, 30)
+        val source = PositionChartData(ChartRepository(omitBar = { _, time -> time == exitCandle }))
+        val chart = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, ChartTimeframe.ONE_MIN, source).single().single()
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 29), chart.bars.last().timestamp)
+
+        val laterOnly = PositionChartData(ChartRepository(omitBar = { _, time -> time <= exitCandle }))
+        val unavailable = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, ChartTimeframe.ONE_MIN, laterOnly).single().single()
+        assertTrue(unavailable.bars.isEmpty())
+        assertEquals("1m data unavailable", unavailable.unavailable)
     }
 
     @Test fun rendererHasPhysicalMarginsAndTwoIndependentVisibilityControls() = runBlocking<Unit> {
@@ -160,6 +218,7 @@ class TradePrintingTest {
         val dropSecond: Boolean = false,
         val readError: Boolean = false,
         val adjacentMinute: Boolean = false,
+        val omitBar: (Timeframe, LocalDateTime) -> Boolean = { _, _ -> false },
     ) : MarketDataRepository {
         var reads = 0
         override suspend fun upsertBars(market: Market, bars: List<Bar>) = Unit
@@ -179,7 +238,10 @@ class TradePrintingTest {
                 val open = 10.3 + sin(index * 0.12) * 0.16 + index * 0.001
                 val close = open + sin(index * 0.8) * 0.065
                 Bar(symbol, timeframe, time, open, maxOf(open, close) + 0.025, minOf(open, close) - 0.02, close, 300L + index * (index % 7))
-            }.filter { it.timestamp in from..to && (!dropSecond || timeframe != Timeframe.TEN_SECONDS || it.timestamp != LocalDateTime(2026, 10, 12, 9, 30, 10)) }
+            }.filter {
+                it.timestamp in from..to && !omitBar(timeframe, it.timestamp) &&
+                    (!dropSecond || timeframe != Timeframe.TEN_SECONDS || it.timestamp != LocalDateTime(2026, 10, 12, 9, 30, 10))
+            }
         }
     }
 }

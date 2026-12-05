@@ -162,5 +162,6 @@ class PortfolioFilterSettingsMigrationTest {
         override suspend fun getTagsForOpeningTxIds(portfolioId: Long, openingTxIds: List<Long>): Map<Long, List<Tag>> = error("unused")
         override suspend fun addTag(portfolioId: Long, openingTxId: Long, tagId: Long) = error("unused")
         override suspend fun removeTag(portfolioId: Long, openingTxId: Long, tagId: Long) = error("unused")
+        override suspend fun updateAssignments(portfolioId: Long, openingTxIds: Set<Long>, addTagIds: Set<Long>, removeTagIds: Set<Long>) = error("unused")
     }
 }

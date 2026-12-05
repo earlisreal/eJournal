@@ -29,10 +29,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal enum class TradePrintMode { ANALYSIS, TRADE_PICKER, SELECTED_TRADES }
+
 internal data class TradePrintRequest(
     val positions: List<ClosedPosition>,
     val activeTimeframe: ChartTimeframe? = null,
-    val selectPositions: Boolean = false,
+    val mode: TradePrintMode = TradePrintMode.ANALYSIS,
 )
 
 @Composable
@@ -43,7 +45,7 @@ internal fun TradePrintDialog(
     onClose: () -> Unit,
 ) {
     var positions by remember(request) { mutableStateOf(request.positions) }
-    var selecting by remember(request) { mutableStateOf(request.selectPositions) }
+    var selecting by remember(request) { mutableStateOf(request.mode == TradePrintMode.TRADE_PICKER) }
     if (selecting) {
         TradePrintSelection(request.positions, onClose) {
             positions = it
@@ -115,17 +117,18 @@ private fun TradePrintPreview(
 ) {
     val scope = rememberCoroutineScope()
     val source = remember(repository) { PositionChartData(repository, cacheReads = true) }
-    val layouts = remember(request) { PrintLayout.entries.filter { request.selectPositions || it.perPage == 1 } }
+    val batch = request.mode != TradePrintMode.ANALYSIS
+    val layouts = remember(batch) { PrintLayout.entries.filter { batch || it.perPage == 1 } }
     var preferences by remember(request, settingsRepository) {
         mutableStateOf(settingsRepository.loadTradePrintPreferences())
     }
-    var defaultLayout by remember(request) { mutableStateOf(PrintLayout.FOUR_TRADES.takeIf { request.selectPositions }) }
+    var defaultLayout by remember(request) { mutableStateOf(PrintLayout.FOUR_TRADES.takeIf { batch }) }
     var pageIndex by remember { mutableStateOf(0) }
     var pending by remember { mutableStateOf<PreparedTradePrint?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var savedPdf by remember { mutableStateOf(false) }
-    val mode = preferences.mode(request.selectPositions)
+    val mode = preferences.mode(batch)
     val activeLayout = mode.layout?.takeIf { it in layouts } ?: defaultLayout
     val timeframe = mode.timeframeFor(request.activeTimeframe)
     val style = preferences.style
@@ -137,7 +140,7 @@ private fun TradePrintPreview(
     }
 
     fun saveMode(updated: PrintModePreferences) {
-        savePreferences(preferences.withMode(request.selectPositions, updated))
+        savePreferences(preferences.withMode(batch, updated))
     }
 
     fun saveStyle(updated: PrintStyle) {
@@ -276,7 +279,7 @@ private fun TradePrintPreview(
                         ) TextButton(onClick = {
                             saveMode(PrintModePreferences(PrintLayout.FULL_PAGE, PrintTimeframePreference(ChartTimeframe.ONE_MIN)))
                         }) { Text("Use full-page 1m") }
-                        if (request.selectPositions && positions.size > 1) {
+                        if (batch && positions.size > 1) {
                             missing.map { it.position }.distinct().forEach { position ->
                                 TextButton(enabled = editable, onClick = { onRemove(position) }) {
                                     Text("Remove ${position.symbol} · ${position.entryDatetime.date}")

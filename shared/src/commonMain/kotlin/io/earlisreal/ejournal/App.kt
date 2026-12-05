@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.earlisreal.ejournal.background.BackgroundTaskTracker
 import io.earlisreal.ejournal.data.repository.CredentialsRepository
 import io.earlisreal.ejournal.data.repository.MarketDataRepository
@@ -30,6 +31,7 @@ import io.earlisreal.ejournal.domain.parser.TransactionParser
 import io.earlisreal.ejournal.domain.tradezero.TradeZeroClient
 import io.earlisreal.ejournal.domain.update.UpdateManager
 import io.earlisreal.ejournal.ui.printing.TradePrintDialog
+import io.earlisreal.ejournal.ui.printing.TradePrintMode
 import io.earlisreal.ejournal.ui.printing.TradePrintRequest
 import io.earlisreal.ejournal.ui.screen.AnalysisScreen
 import io.earlisreal.ejournal.ui.screen.CalendarScreen
@@ -42,6 +44,7 @@ import io.earlisreal.ejournal.ui.screen.NetworkDisclosureScreen
 import io.earlisreal.ejournal.ui.shell.AppShell
 import io.earlisreal.ejournal.ui.shell.Destination
 import io.earlisreal.ejournal.ui.theme.resolveDarkMode
+import io.earlisreal.ejournal.ui.viewmodel.TradeLogsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -123,6 +126,16 @@ fun App(
         updateManager = updateManager,
     ) { destination, filter, nav ->
         val isDarkTheme = resolveDarkMode(nav.themeMode, systemDark)
+        val tradeLogs = viewModel { TradeLogsViewModel(positionTags, tagRepository) }
+        LaunchedEffect(destination, nav.analysisSource, filter) {
+            when {
+                destination == Destination.TRADE_LOGS -> tradeLogs.load(filter)
+                destination == Destination.ANALYSIS && nav.analysisSource == Destination.TRADE_LOGS -> {
+                    if (tradeLogs.state.value.filter != filter) tradeLogs.load(filter)
+                }
+                else -> tradeLogs.clearSelection()
+            }
+        }
         when (destination) {
             Destination.DASHBOARD -> DashboardScreen(
                 positionTags = positionTags,
@@ -135,12 +148,15 @@ fun App(
                 onSelectTag = nav.onSelectTag,
             )
             Destination.TRADE_LOGS -> TradeLogsScreen(
-                positionTags = positionTags,
+                vm = tradeLogs,
                 tagRepository = tagRepository,
                 filter = filter,
                 onAnalyze = nav.onAnalyze,
                 onTagDeleted = nav.onTagDeleted,
-                onPrint = { tradePrint = TradePrintRequest(it.toList(), selectPositions = true) },
+                onPrint = { positions, checkedOnly ->
+                    val mode = if (checkedOnly) TradePrintMode.SELECTED_TRADES else TradePrintMode.TRADE_PICKER
+                    tradePrint = TradePrintRequest(positions, mode = mode)
+                },
             )
             Destination.IMPORT -> ImportScreen(
                 transactionRepository = transactionRepository,
@@ -164,7 +180,7 @@ fun App(
                 onSelectTag = nav.onSelectTag,
                 onAnalyze = nav.onAnalyze,
                 onTagDeleted = nav.onTagDeleted,
-                onPrint = { tradePrint = TradePrintRequest(it.toList(), selectPositions = true) },
+                onPrint = { tradePrint = TradePrintRequest(it.toList(), mode = TradePrintMode.TRADE_PICKER) },
             )
             Destination.ANALYSIS -> AnalysisScreen(
                 positions = nav.analysisPositions,

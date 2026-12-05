@@ -54,10 +54,36 @@ class SqlDelightTagRepository(private val db: AppDatabase) : TagRepository {
         }
     }
 
+    override suspend fun updateAssignments(
+        portfolioId: Long,
+        openingTxIds: Set<Long>,
+        addTagIds: Set<Long>,
+        removeTagIds: Set<Long>,
+    ) {
+        require(addTagIds.none { it in removeTagIds })
+        db.positionTagQueries.transaction {
+            (addTagIds + removeTagIds).forEach { checkTagOwner(portfolioId, it) }
+            for (openingTxId in openingTxIds) {
+                checkTransactionOwner(portfolioId, openingTxId)
+                addTagIds.forEach { db.positionTagQueries.insertAssignment(openingTxId, it) }
+                removeTagIds.forEach { db.positionTagQueries.deleteAssignment(openingTxId, it) }
+            }
+        }
+    }
+
     private fun checkOwners(portfolioId: Long, openingTxId: Long, tagId: Long) {
-        val tag = db.tagQueries.selectTagById(tagId, portfolioId).executeAsOneOrNull()
-        val transaction = db.tradeTransactionQueries.selectById(openingTxId).executeAsOneOrNull()
-        check(tag != null && transaction?.portfolioId == portfolioId) {
+        checkTagOwner(portfolioId, tagId)
+        checkTransactionOwner(portfolioId, openingTxId)
+    }
+
+    private fun checkTagOwner(portfolioId: Long, tagId: Long) {
+        check(db.tagQueries.selectTagById(tagId, portfolioId).executeAsOneOrNull() != null) {
+            "Tag assignment crosses portfolio ownership"
+        }
+    }
+
+    private fun checkTransactionOwner(portfolioId: Long, openingTxId: Long) {
+        check(db.tradeTransactionQueries.selectById(openingTxId).executeAsOneOrNull()?.portfolioId == portfolioId) {
             "Tag assignment crosses portfolio ownership"
         }
     }

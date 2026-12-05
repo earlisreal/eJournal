@@ -10,15 +10,22 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,6 +80,9 @@ fun TradeLogsTable(
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     preciseEntryPrice: Boolean = false,
+    selectedIds: Set<Long>? = null,
+    onToggleSelection: (Long) -> Unit = {},
+    onToggleAllSelections: () -> Unit = {},
 ) {
     androidx.compose.foundation.layout.Column(
         modifier = modifier.border(1.dp, AppTheme.colors.border, CardShape),
@@ -81,7 +91,24 @@ fun TradeLogsTable(
             modifier = Modifier.fillMaxWidth().background(AppTheme.colors.surfaceElevated)
                 .padding(horizontal = Spacing.md, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectedIds != null) {
+                val selectableCount = remember(positions) { positions.count { it.openingTransactionId != null } }
+                val checked = when {
+                    selectedIds.isEmpty() -> ToggleableState.Off
+                    selectedIds.size == selectableCount -> ToggleableState.On
+                    else -> ToggleableState.Indeterminate
+                }
+                TriStateCheckbox(
+                    state = checked,
+                    onClick = onToggleAllSelections,
+                    enabled = selectableCount > 0,
+                    modifier = Modifier.size(36.dp).semantics {
+                        contentDescription = if (checked == ToggleableState.On) "Clear trade selection" else "Select all filtered trades"
+                    },
+                )
+            }
             COLUMNS.forEach { col ->
                 val sortCol = col.column
                 val active = sortCol != null && sortCol == sortColumn
@@ -110,6 +137,8 @@ fun TradeLogsTable(
                         onManageTags = onManageTags,
                         onClick = { onAnalyze(p, positions) },
                         preciseEntryPrice = preciseEntryPrice,
+                        checked = selectedIds?.let { p.openingTransactionId in it },
+                        onToggleSelection = onToggleSelection,
                     )
                     if (index < positions.lastIndex) HorizontalDivider(color = AppTheme.colors.border.copy(alpha = 0.5f))
                 }
@@ -131,6 +160,8 @@ private fun PositionRow(
     onCreateTag: (ClosedPosition, String) -> Unit,
     onManageTags: () -> Unit,
     onClick: () -> Unit,
+    checked: Boolean?,
+    onToggleSelection: (Long) -> Unit,
     preciseEntryPrice: Boolean,
 ) {
     val type = classifyTradeType(p)
@@ -142,8 +173,18 @@ private fun PositionRow(
 
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        verticalAlignment = if (checked == null) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
+        if (checked != null) {
+            val openingTxId = p.openingTransactionId
+            Checkbox(
+                checked = checked,
+                onCheckedChange = { openingTxId?.let(onToggleSelection) },
+                enabled = openingTxId != null,
+                modifier = Modifier.size(36.dp).semantics { contentDescription = "Select ${p.symbol} trade" },
+            )
+        }
         SymbolCell(p, COLUMNS[0].weight)
         Box(COLUMNS[1].weight) { TypeBadge(type) }
         Cell(formatDateTime(p.entryDatetime), COLUMNS[2].weight)

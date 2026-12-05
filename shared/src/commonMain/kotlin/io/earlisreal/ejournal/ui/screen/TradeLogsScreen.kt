@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,12 +18,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import io.earlisreal.ejournal.data.repository.TagRepository
-import io.earlisreal.ejournal.domain.PositionTagService
 import io.earlisreal.ejournal.domain.analytics.computeMetrics
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.ui.components.AppTextButton
+import io.earlisreal.ejournal.ui.components.BulkTagDialog
 import io.earlisreal.ejournal.ui.components.EmptyState
 import io.earlisreal.ejournal.ui.components.LoadingIndicator
 import io.earlisreal.ejournal.ui.components.ScreenScaffold
@@ -39,20 +37,17 @@ import io.earlisreal.ejournal.ui.viewmodel.TradeLogsViewModel
 
 @Composable
 fun TradeLogsScreen(
-    positionTags: PositionTagService,
+    vm: TradeLogsViewModel,
     tagRepository: TagRepository,
     filter: FilterState,
     onAnalyze: (ClosedPosition, List<ClosedPosition>) -> Unit = { _, _ -> },
     onTagDeleted: (Long) -> Unit = {},
-    onPrint: ((List<ClosedPosition>) -> Unit)? = null,
+    onPrint: ((List<ClosedPosition>, Boolean) -> Unit)? = null,
 ) {
-    val vm = viewModel { TradeLogsViewModel(positionTags, tagRepository) }
     val state by vm.state.collectAsState()
     var showTagManager by remember { mutableStateOf(false) }
-
-    LaunchedEffect(filter) {
-        vm.load(filter.portfolio?.id, filter.dateRange, filter.segment, filter.selectedTagIds, filter.tagMatch)
-    }
+    var bulkTagTargets by remember(filter) { mutableStateOf<Set<Long>?>(null) }
+    val selected = remember(state.positions, state.selectedIds) { state.selectedPositions }
 
     ScreenScaffold(title = "Trade Logs") {
         when {
@@ -60,18 +55,30 @@ fun TradeLogsScreen(
                 title = "No portfolio selected",
                 subtitle = "Import transactions to get started.",
             )
-            state.loading -> LoadingIndicator()
+            state.loading || state.filter != filter -> LoadingIndicator()
             state.positions.isEmpty() -> EmptyState(
                 title = "No closed positions in this range",
                 subtitle = "Adjust the date range or segment in the top bar.",
             )
             else -> {
-                val symbol = filter.portfolio?.market?.symbol ?: "$"
+                val symbol = filter.portfolio.market.symbol
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TradeLogsSummary(state.positions, symbol, modifier = Modifier.weight(1f))
-                        if (onPrint != null) AppTextButton(text = "Print charts…", onClick = { onPrint(state.positions) })
+                        if (onPrint != null && selected.isEmpty()) {
+                            AppTextButton(text = "Print charts…", onClick = { onPrint(state.positions, false) })
+                        }
                         AppTextButton(text = "Manage tags", onClick = { showTagManager = true })
+                    }
+                    if (selected.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${selected.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            AppTextButton("Edit tags…", { bulkTagTargets = state.selectedIds })
+                            AppTextButton("Analyze selected (${selected.size})", { onAnalyze(selected.first(), selected) })
+                            if (onPrint != null) {
+                                AppTextButton("Print selected (${selected.size})…", { onPrint(selected, true) })
+                            }
+                        }
                     }
                     TradeLogsTable(
                         positions = state.positions,
@@ -84,11 +91,25 @@ fun TradeLogsScreen(
                         onToggleTag = vm::toggleTag,
                         onCreateTag = vm::createAndAssignTag,
                         onManageTags = { showTagManager = true },
+                        selectedIds = state.selectedIds,
+                        onToggleSelection = vm::toggleSelection,
+                        onToggleAllSelections = vm::toggleAllSelections,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 }
             }
         }
+    }
+
+    val portfolioId = filter.portfolio?.id
+    val targets = bulkTagTargets
+    if (portfolioId != null && targets != null) {
+        BulkTagDialog(
+            positionCount = targets.size,
+            tags = state.allTags,
+            onApply = { add, remove -> vm.applyTagChanges(portfolioId, targets, add, remove) },
+            onDismiss = { bulkTagTargets = null },
+        )
     }
 
     if (showTagManager) {

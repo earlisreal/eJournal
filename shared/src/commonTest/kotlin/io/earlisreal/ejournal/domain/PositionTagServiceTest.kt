@@ -77,6 +77,8 @@ class PositionTagServiceTest {
             require(portfolioId == 1L)
             removed += openingTxId to tagId
         }
+
+        override suspend fun updateAssignments(portfolioId: Long, openingTxIds: Set<Long>, addTagIds: Set<Long>, removeTagIds: Set<Long>) = error("unused")
     }
 
     @Test

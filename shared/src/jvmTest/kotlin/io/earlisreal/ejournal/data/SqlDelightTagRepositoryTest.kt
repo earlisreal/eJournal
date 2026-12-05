@@ -174,6 +174,34 @@ class SqlDelightTagRepositoryTest {
     }
 
     @Test
+    fun bulkEditAddsAndRemovesAcrossSelectedPositionsAtomically() = runTest {
+        val portfolioId = portfolio()
+        val first = transaction(portfolioId)
+        val second = transaction(portfolioId, "TSLA")
+        val unchecked = transaction(portfolioId, "NVDA")
+        val foreign = transaction(portfolio("Other"))
+        val needsReview = tagRepo.create(portfolioId, "Needs review", "#111111")
+        val reviewed = tagRepo.create(portfolioId, "Reviewed", "#222222")
+        val breakout = tagRepo.create(portfolioId, "Breakout", "#333333")
+        tagRepo.addTag(portfolioId, first, needsReview)
+        tagRepo.addTag(portfolioId, first, breakout)
+        tagRepo.addTag(portfolioId, second, reviewed)
+        tagRepo.addTag(portfolioId, unchecked, needsReview)
+
+        suspend fun assignments() = tagRepo.getTagsForOpeningTxIds(portfolioId, listOf(first, second, unchecked))
+            .mapValues { (_, tags) -> tags.map { it.id }.toSet() }
+
+        val before = assignments()
+        assertFailsWith<IllegalStateException> {
+            tagRepo.updateAssignments(portfolioId, setOf(first, foreign), setOf(reviewed), setOf(needsReview))
+        }
+        assertEquals(before, assignments())
+
+        tagRepo.updateAssignments(portfolioId, setOf(first, second), setOf(reviewed), setOf(needsReview))
+        assertEquals(mapOf(first to setOf(breakout, reviewed), second to setOf(reviewed), unchecked to setOf(needsReview)), assignments())
+    }
+
+    @Test
     fun deletingTagRemovesItsAssignments() = runTest {
         val portfolioId = portfolio()
         val txId = transaction(portfolioId)

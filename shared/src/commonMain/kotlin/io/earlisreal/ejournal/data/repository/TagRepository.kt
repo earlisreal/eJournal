@@ -21,4 +21,7 @@ interface TagRepository {
     suspend fun addTag(portfolioId: Long, openingTxId: Long, tagId: Long)
 
     suspend fun removeTag(portfolioId: Long, openingTxId: Long, tagId: Long)
+
+    /** Adds and removes assignments for all given positions in one transaction. */
+    suspend fun updateAssignments(portfolioId: Long, openingTxIds: Set<Long>, addTagIds: Set<Long>, removeTagIds: Set<Long>)
 }

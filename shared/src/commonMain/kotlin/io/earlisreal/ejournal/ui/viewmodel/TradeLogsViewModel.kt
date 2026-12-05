@@ -4,23 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.earlisreal.ejournal.data.repository.TagRepository
 import io.earlisreal.ejournal.domain.PositionTagService
-import io.earlisreal.ejournal.domain.analytics.DateRange
-import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.SortColumn
 import io.earlisreal.ejournal.domain.analytics.SortDirection
-import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.analytics.filterByTags
 import io.earlisreal.ejournal.domain.analytics.filterPositions
 import io.earlisreal.ejournal.domain.analytics.sortPositions
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.Tag
 import io.earlisreal.ejournal.domain.model.defaultTagColors
+import io.earlisreal.ejournal.ui.shell.FilterState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class TradeLogsState(
     val positions: List<ClosedPosition> = emptyList(),
@@ -28,7 +27,12 @@ data class TradeLogsState(
     val sortColumn: SortColumn = SortColumn.EXIT,
     val sortDirection: SortDirection = SortDirection.DESC,
     val loading: Boolean = false,
-)
+    val filter: FilterState? = null,
+    val selectedIds: Set<Long> = emptySet(),
+) {
+    val selectedPositions: List<ClosedPosition>
+        get() = positions.filter { it.openingTransactionId in selectedIds }
+}
 
 class TradeLogsViewModel(
     private val positionTags: PositionTagService,
@@ -41,46 +45,60 @@ class TradeLogsViewModel(
     private var filtered: List<ClosedPosition> = emptyList()
     private var loadJob: Job? = null
 
-    // Remembered so tag edits can reload the same view (positions come from cache; tags re-hydrate).
-    private var lastPortfolioId: Long? = null
-    private var lastRange: DateRange = DateRange(null, null)
-    private var lastSegment: Segment = Segment.ALL
-    private var lastSelectedTagIds: Set<Long> = emptySet()
-    private var lastTagMatch: TagMatch = TagMatch.ANY
-
-    fun load(
-        portfolioId: Long?,
-        range: DateRange,
-        segment: Segment,
-        selectedTagIds: Set<Long> = emptySet(),
-        tagMatch: TagMatch = TagMatch.ANY,
-    ) {
-        lastPortfolioId = portfolioId
-        lastRange = range
-        lastSegment = segment
-        lastSelectedTagIds = selectedTagIds
-        lastTagMatch = tagMatch
+    fun load(filter: FilterState) {
         loadJob?.cancel()
+        val portfolioId = filter.portfolio?.id
+        if (_state.value.filter?.portfolio?.id != portfolioId) clearSelection()
         if (portfolioId == null) {
             filtered = emptyList()
-            _state.value = _state.value.copy(positions = emptyList(), loading = false)
+            _state.value = _state.value.copy(filter = filter, positions = emptyList(), allTags = emptyList(), loading = false)
             return
         }
-        _state.value = _state.value.copy(loading = true)
-        loadJob = viewModelScope.launch(Dispatchers.Default) {
-            val positions = positionTags.forPortfolio(portfolioId)
-            val tags = tagRepository.getAll(portfolioId)
-            filtered = filterByTags(filterPositions(positions, range, segment), selectedTagIds, tagMatch)
-            _state.value = _state.value.copy(
-                positions = sortPositions(filtered, _state.value.sortColumn, _state.value.sortDirection),
+        _state.value = _state.value.copy(filter = filter, loading = true)
+        loadJob = viewModelScope.launch {
+            val (positions, tags) = withContext(Dispatchers.IO) {
+                val positions = positionTags.forPortfolio(portfolioId)
+                val ranged = filterPositions(positions, filter.dateRange, filter.segment)
+                filterByTags(ranged, filter.selectedTagIds, filter.tagMatch) to tagRepository.getAll(portfolioId)
+            }
+            filtered = positions
+            val current = _state.value
+            _state.value = current.copy(
+                positions = sortPositions(filtered, current.sortColumn, current.sortDirection),
                 allTags = tags,
                 loading = false,
+                selectedIds = current.selectedIds.intersect(positions.mapNotNull { it.openingTransactionId }),
             )
         }
     }
 
     private fun reload() {
-        load(lastPortfolioId, lastRange, lastSegment, lastSelectedTagIds, lastTagMatch)
+        _state.value.filter?.let(::load)
+    }
+
+    fun toggleSelection(openingTxId: Long) {
+        val current = _state.value
+        if (current.loading || current.positions.none { it.openingTransactionId == openingTxId }) return
+        val selected = current.selectedIds
+        _state.value = current.copy(selectedIds = if (openingTxId in selected) selected - openingTxId else selected + openingTxId)
+    }
+
+    fun toggleAllSelections() {
+        val current = _state.value
+        if (current.loading) return
+        val visibleIds = current.positions.mapNotNull { it.openingTransactionId }.toSet()
+        _state.value = current.copy(selectedIds = if (current.selectedIds == visibleIds) emptySet() else visibleIds)
+    }
+
+    fun clearSelection() {
+        _state.value = _state.value.copy(selectedIds = emptySet())
+    }
+
+    suspend fun applyTagChanges(portfolioId: Long, openingTxIds: Set<Long>, addTagIds: Set<Long>, removeTagIds: Set<Long>) {
+        withContext(Dispatchers.IO) {
+            tagRepository.updateAssignments(portfolioId, openingTxIds, addTagIds, removeTagIds)
+        }
+        if (_state.value.filter?.portfolio?.id == portfolioId) reload()
     }
 
     fun sortBy(column: SortColumn) {
@@ -95,27 +113,31 @@ class TradeLogsViewModel(
 
     /** Adds the tag if the position doesn't have it, else removes it; then reloads to reflect the change. */
     fun toggleTag(position: ClosedPosition, tag: Tag) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val portfolioId = lastPortfolioId ?: return@launch
-            if (position.tags.any { it.id == tag.id }) positionTags.removeTag(portfolioId, position, tag.id)
-            else positionTags.addTag(portfolioId, position, tag.id)
-            reload()
+        val portfolioId = _state.value.filter?.portfolio?.id ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                if (position.tags.any { it.id == tag.id }) positionTags.removeTag(portfolioId, position, tag.id)
+                else positionTags.addTag(portfolioId, position, tag.id)
+            }
+            if (_state.value.filter?.portfolio?.id == portfolioId) reload()
         }
     }
 
     /** Quick-creates a tag (cycling the default palette) and assigns it to the position. */
     fun createAndAssignTag(position: ClosedPosition, name: String) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val portfolioId = lastPortfolioId ?: return@launch
-            val color = defaultTagColors[_state.value.allTags.size % defaultTagColors.size]
-            val id = try {
-                tagRepository.create(portfolioId, name, color)
-            } catch (e: Exception) {
-                // Name already exists (case-insensitive) — assign the existing one instead.
-                tagRepository.getAll(portfolioId).firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+        val portfolioId = _state.value.filter?.portfolio?.id ?: return
+        val color = defaultTagColors[_state.value.allTags.size % defaultTagColors.size]
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val id = try {
+                    tagRepository.create(portfolioId, name, color)
+                } catch (e: Exception) {
+                    // Name already exists (case-insensitive) — assign the existing one instead.
+                    tagRepository.getAll(portfolioId).firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+                }
+                if (id != null) positionTags.addTag(portfolioId, position, id)
             }
-            if (id != null) positionTags.addTag(portfolioId, position, id)
-            reload()
+            if (_state.value.filter?.portfolio?.id == portfolioId) reload()
         }
     }
 

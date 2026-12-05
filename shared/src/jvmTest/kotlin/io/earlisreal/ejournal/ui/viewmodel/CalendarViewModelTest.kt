@@ -93,6 +93,7 @@ class CalendarViewModelTest {
         override suspend fun getTagsForOpeningTxIds(portfolioId: Long, openingTxIds: List<Long>) = emptyMap<Long, List<Tag>>()
         override suspend fun addTag(portfolioId: Long, openingTxId: Long, tagId: Long) {}
         override suspend fun removeTag(portfolioId: Long, openingTxId: Long, tagId: Long) {}
+        override suspend fun updateAssignments(portfolioId: Long, openingTxIds: Set<Long>, addTagIds: Set<Long>, removeTagIds: Set<Long>) = error("unused")
     }
 
     private fun newVm(service: ClosedPositionService) =

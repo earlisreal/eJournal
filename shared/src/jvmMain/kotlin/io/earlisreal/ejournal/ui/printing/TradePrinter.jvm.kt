@@ -78,7 +78,7 @@ internal fun a4Format(landscape: Boolean): PageFormat = PageFormat().apply {
 
 private fun PageFormat.matches(layout: PrintLayout): Boolean =
     abs(width - layout.width) < 2.0 && abs(height - layout.height) < 2.0 &&
-        orientation == if (layout.landscape) PageFormat.LANDSCAPE else PageFormat.PORTRAIT
+        (orientation != PageFormat.PORTRAIT) == layout.landscape
 
 private fun PageFormat.margins() = PrintMargins(
     imageableX.toFloat(), imageableY.toFloat(),
@@ -93,22 +93,36 @@ internal class TradePrintable(private val document: TradePrintDocument) : Printa
     @Synchronized
     override fun print(graphics: java.awt.Graphics, format: PageFormat, pageIndex: Int): Int {
         if (pageIndex !in document.pages.indices) return Printable.NO_SUCH_PAGE
+        val layout = document.layout
+        if (!format.matches(layout)) throw PrinterException("The printer changed the A4 paper size or orientation.")
         val margins = document.margins
-        val available = format.margins()
-        if (!format.matches(document.layout) ||
-            available.left > margins.left + MARGIN_TOLERANCE || available.top > margins.top + MARGIN_TOLERANCE ||
-            available.right > margins.right + MARGIN_TOLERANCE || available.bottom > margins.bottom + MARGIN_TOLERANCE
-        ) throw PrinterException("The printer changed the page settings. Review the A4 layout and margins in the print dialog.")
+        val contentWidth = layout.width.toDouble() - margins.left - margins.right
+        val contentHeight = layout.height.toDouble() - margins.top - margins.bottom
+        // The driver may report tighter margins when drawing the page. Keep the whole layout inside them.
+        val left = maxOf(margins.left.toDouble(), format.imageableX)
+        val top = maxOf(margins.top.toDouble(), format.imageableY)
+        val right = minOf(format.width - margins.right, format.imageableX + format.imageableWidth)
+        val bottom = minOf(format.height - margins.bottom, format.imageableY + format.imageableHeight)
+        val width = right - left
+        val height = bottom - top
+        val fit = minOf(1.0, width / contentWidth, height / contentHeight)
+        if (!fit.isFinite() || fit <= 0.0) throw PrinterException("The printer reported no usable area for this A4 layout.")
+
         if (pageIndex != cachedIndex) {
-            cachedPage = renderTradePage(document, pageIndex, dpi = 300)
+            cachedPage = renderTradePage(document, pageIndex, dpi = PRINT_DPI)
             cachedIndex = pageIndex
         }
         val page = checkNotNull(cachedPage)
-        // The graphics origin is the top-left of the physical page, including the device margins.
-        val scale = 72.0 / 300
-        (graphics as Graphics2D).drawImage(page, AffineTransform.getScaleInstance(scale, scale), null)
+        val placement = AffineTransform().apply {
+            translate(left + (width - contentWidth * fit) / 2, top + (height - contentHeight * fit) / 2)
+            scale(fit, fit)
+            translate(-margins.left.toDouble(), -margins.top.toDouble())
+            scale(72.0 / PRINT_DPI, 72.0 / PRINT_DPI)
+        }
+        (graphics as Graphics2D).drawImage(page, placement, null)
         return Printable.PAGE_EXISTS
     }
 }
 
 private const val MARGIN_TOLERANCE = 0.5f
+private const val PRINT_DPI = 300

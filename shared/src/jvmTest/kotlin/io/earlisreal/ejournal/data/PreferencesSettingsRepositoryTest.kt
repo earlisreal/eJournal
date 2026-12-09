@@ -2,6 +2,7 @@ package io.earlisreal.ejournal.data
 
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.ui.printing.PrintLayout
+import io.earlisreal.ejournal.ui.printing.PrintOrientation
 import io.earlisreal.ejournal.ui.printing.PrintModePreferences
 import io.earlisreal.ejournal.ui.printing.PrintStyle
 import io.earlisreal.ejournal.ui.printing.PrintTimeframePreference
@@ -85,14 +86,14 @@ class PreferencesSettingsRepositoryTest {
     @Test
     fun printPreferencesRestoreBothModesAndSharedOptions() {
         val repo = PreferencesSettingsRepository(node)
-        val analysis = PrintModePreferences(PrintLayout.FULL_PAGE, PrintTimeframePreference())
-        val selectedTrades = PrintModePreferences(PrintLayout.SIX_TRADES, PrintTimeframePreference(ChartTimeframe.ONE_MIN))
-        val style = PrintStyle(marginMm = 15, grayscale = true, showPnl = true, showMarkers = false, widerExecution = true)
+        val style = PrintStyle(marginMm = 15, grayscale = true, showPnl = true, showMarkers = false, widerRightChart = true)
         val panels = listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+        val dual = listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN)
+        val analysis = PrintModePreferences(1, 1, PrintOrientation.PORTRAIT, PrintTimeframePreference(), dualTimeframes = dual)
+        val selectedTrades = PrintModePreferences(6, 2, PrintOrientation.LANDSCAPE,
+            PrintTimeframePreference(ChartTimeframe.ONE_MIN), panelTimeframes = panels)
 
-        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().withMode(false, analysis))
-        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().withMode(true, selectedTrades))
-        repo.saveTradePrintPreferences(repo.loadTradePrintPreferences().copy(style = style, panelTimeframes = panels))
+        repo.saveTradePrintPreferences(TradePrintPreferences(analysis, selectedTrades, style))
 
         val restored = PreferencesSettingsRepository(node).loadTradePrintPreferences()
         assertEquals(analysis, restored.mode(false))
@@ -100,7 +101,71 @@ class PreferencesSettingsRepositoryTest {
         assertEquals(selectedTrades, restored.mode(true))
         assertEquals(ChartTimeframe.ONE_MIN, restored.mode(true).timeframeFor(null))
         assertEquals(style, restored.style)
-        assertEquals(panels, restored.panelTimeframes)
+        val reduced = restored.selectedTrades.withTradeCount(3, 4)
+        assertEquals(PrintLayout(3, 2, PrintOrientation.LANDSCAPE), reduced.layoutFor(null))
+        assertEquals(panels, reduced.panelTimeframes)
+    }
+
+    @Test
+    fun legacyBatchPairsFollowTheSavedLayout() {
+        val repo = PreferencesSettingsRepository(node)
+        val singlePair = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+        val twoTradePair = listOf(ChartTimeframe.DAILY, ChartTimeframe.FIFTEEN_MIN)
+        val layouts = listOf(
+            Triple("DUAL_PORTRAIT", PrintLayout(1, 2), singlePair),
+            Triple("DUAL_LANDSCAPE", PrintLayout(1, 2, PrintOrientation.LANDSCAPE), singlePair),
+            Triple("TWO_TRADES_DUAL", PrintLayout(2, 2), twoTradePair),
+            Triple("FOUR_TRADES", PrintLayout(4, 1), twoTradePair),
+        )
+        for ((legacy, expected, pair) in layouts) {
+            repo.setTradePrintPreferencesJson(
+                """{
+                    "analysis": {"layout": "DUAL_PORTRAIT"},
+                    "selectedTrades": {"layout": "$legacy"},
+                    "dualTimeframes": ["ONE_MIN", "TEN_SEC"],
+                    "twoTradeTimeframes": ["DAILY", "FIFTEEN_MIN"]
+                }""".trimIndent(),
+            )
+            val restored = repo.loadTradePrintPreferences()
+            assertEquals(PrintLayout(1, 2), restored.analysis.layoutFor(null))
+            assertEquals(singlePair, restored.analysis.dualTimeframes)
+            assertEquals(expected, restored.selectedTrades.layoutFor(null))
+            assertEquals(pair, restored.selectedTrades.dualTimeframes)
+        }
+    }
+
+    @Test
+    fun legacySingleTradeBatchKeepsItsImplicitPair() {
+        val repo = PreferencesSettingsRepository(node)
+        repo.setTradePrintPreferencesJson(
+            """{"selectedTrades":{"layout":"DUAL_LANDSCAPE"},"twoTradeTimeframes":["DAILY","FIVE_MIN"]}""",
+        )
+        assertEquals(
+            listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC),
+            repo.loadTradePrintPreferences().selectedTrades.dualTimeframes,
+        )
+    }
+
+    @Test
+    fun retiredLayoutsRestoreAsFourTimeframesAndKeepOtherPreferences() {
+        val repo = PreferencesSettingsRepository(node)
+        repo.setTradePrintPreferencesJson(
+            """{
+                "analysis": {"layout": "CONTEXT", "timeframe": {"value": "FIVE_MIN"}},
+                "selectedTrades": {"layout": "SEQUENCE"},
+                "panelTimeframes": ["WEEKLY", "DAILY", "FIFTEEN_MIN", "ONE_MIN"],
+                "style": {"widerExecution": true, "showPnl": true}
+            }""".trimIndent(),
+        )
+
+        val restored = repo.loadTradePrintPreferences()
+        assertEquals(PrintLayout(1, 4), restored.analysis.layoutFor(null))
+        assertEquals(PrintLayout(1, 4), restored.selectedTrades.layoutFor(null))
+        assertEquals(ChartTimeframe.FIVE_MIN, restored.analysis.timeframeFor(null))
+        assertEquals(listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN), restored.analysis.panelTimeframes)
+        assertEquals(restored.analysis.panelTimeframes, restored.selectedTrades.panelTimeframes)
+        assertEquals(PrintStyle(showPnl = true, widerRightChart = true), restored.style)
+        assertNull(restored.analysis.dualTimeframes)
     }
 
     @Test
@@ -111,7 +176,7 @@ class PreferencesSettingsRepositoryTest {
 
         val restored = PreferencesSettingsRepository(node).loadTradePrintPreferences()
         assertEquals(ChartTimeframe.FIVE_MIN, restored.mode(false).timeframeFor(ChartTimeframe.FIVE_MIN))
-        assertNull(restored.mode(false).layout)
+        assertNull(restored.mode(false).layoutFor(null))
         assertNull(restored.mode(true).timeframeFor(null))
     }
 
@@ -121,7 +186,7 @@ class PreferencesSettingsRepositoryTest {
         repo.setTradePrintPreferencesJson("{")
         assertEquals(TradePrintPreferences(), repo.loadTradePrintPreferences())
 
-        repo.setTradePrintPreferencesJson("""{"panelTimeframes":["ONE_MIN"],"style":{"marginMm":0,"grayscale":true}}""")
+        repo.setTradePrintPreferencesJson("""{"panelTimeframes":["ONE_MIN"],"dualTimeframes":["FIFTEEN_MIN"],"style":{"marginMm":0,"grayscale":true}}""")
         assertEquals(TradePrintPreferences(style = PrintStyle(grayscale = true)), repo.loadTradePrintPreferences())
     }
 }

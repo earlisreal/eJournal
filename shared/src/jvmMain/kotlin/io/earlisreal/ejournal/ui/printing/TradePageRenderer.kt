@@ -21,9 +21,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
+import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.chart.canvas.markersFor
 import io.earlisreal.ejournal.ui.chart.canvas.sessionBackgroundBands
+import io.earlisreal.ejournal.ui.chart.canvas.tradeBuyMarkerColor
+import io.earlisreal.ejournal.ui.chart.canvas.tradeSellMarkerColor
 import io.earlisreal.ejournal.ui.components.signedMoney
 import io.github.earlisreal.wickplot.ChartAppearance
 import io.github.earlisreal.wickplot.ChartColors
@@ -51,9 +54,19 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
         surface.canvas.clear(org.jetbrains.skia.Color.WHITE)
         surface.canvas.scale(scale, scale)
         CanvasDrawScope().draw(density, layoutDirection, surface.canvas.asComposeCanvas(), logicalSize) {
-            document.pages[page].zip(document.chartBounds()).forEach { (chart, bounds) ->
+            val charts = document.pages[page]
+            val headers = document.headerBounds()
+            if (headers.isNotEmpty()) {
+                val chartsPerTrade = document.layout.timeframesPerTrade
+                headers.zip(charts.chunked(chartsPerTrade)).forEach { (bounds, tradeCharts) ->
+                    inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
+                        clipRect { drawTradeHeader(tradeCharts.first().position, document.style, text) }
+                    }
+                }
+            }
+            charts.zip(document.chartBounds()).forEach { (chart, bounds) ->
                 inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
-                    clipRect { drawPrintChart(chart, document.style, text) }
+                    clipRect { drawPrintChart(chart, document.style, text, showTradeDetails = headers.isEmpty()) }
                 }
             }
         }
@@ -65,15 +78,25 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
     }
 }
 
-private fun DrawScope.drawPrintChart(chart: PrintChart, style: PrintStyle, text: TextMeasurer) {
+private fun DrawScope.drawTradeHeader(position: ClosedPosition, style: PrintStyle, text: TextMeasurer) {
+    val titleHeight = printText(text, position.symbol, 0f, bold = true)
+    val details = listOfNotNull(position.entryDatetime.date.toString(), printPnl(position, style)).joinToString(" · ")
+    printText(text, details, titleHeight)
+}
+
+private fun printPnl(position: ClosedPosition, style: PrintStyle): String? =
+    if (style.showPnl) "P&L ${signedMoney(position.profitLoss, position.market.symbol)}" else null
+
+private fun DrawScope.drawPrintChart(chart: PrintChart, style: PrintStyle, text: TextMeasurer, showTradeDetails: Boolean) {
     val position = chart.position
-    val title = "${position.symbol} · ${chart.timeframe.label} · ${position.entryDatetime.date}"
-    val caption = listOfNotNull(
-        chart.stage,
-        if (style.showPnl) "P&L ${signedMoney(position.profitLoss, position.market.symbol)}" else null,
-    ).joinToString(" · ")
+    val title = if (showTradeDetails) {
+        "${position.symbol} · ${chart.timeframe.label} · ${position.entryDatetime.date}"
+    } else {
+        chart.timeframe.label
+    }
+    val caption = if (showTradeDetails) printPnl(position, style) else null
     val titleHeight = printText(text, title, 0f, bold = true)
-    val captionHeight = if (caption.isEmpty()) 0f else printText(text, caption, titleHeight)
+    val captionHeight = if (caption == null) 0f else printText(text, caption, titleHeight)
     val chartTop = titleHeight + captionHeight + 3f
     if (chart.unavailable != null) {
         printText(text, chart.unavailable, chartTop + 7f)
@@ -97,7 +120,7 @@ private fun DrawScope.drawPrintChart(chart: PrintChart, style: PrintStyle, text:
                 compactCandles = true,
                 adaptiveTimeAxis = true,
                 timeAxisSeconds = chart.timeframe == ChartTimeframe.TEN_SEC,
-                showMarkerOutline = true,
+                showMarkerOutline = false,
             ),
         )
     }
@@ -129,10 +152,6 @@ private fun printColors(grayscale: Boolean, direction: TradeDirection) = ChartCo
     legendBg = Color.Transparent,
     legendText = Color.Transparent,
     overlay = Color.Transparent,
-    buyMarker = if (grayscale) Color(0xFFAAAAAA) else Color(0xFF128849),
-    sellMarker = when {
-        grayscale -> Color(0xFF171717)
-        direction == TradeDirection.SHORT -> Color(0xFF216BBC)
-        else -> Color(0xFFBD225C)
-    },
+    buyMarker = if (grayscale) Color(0xFFAAAAAA) else tradeBuyMarkerColor,
+    sellMarker = if (grayscale) Color(0xFF171717) else tradeSellMarkerColor(direction),
 )

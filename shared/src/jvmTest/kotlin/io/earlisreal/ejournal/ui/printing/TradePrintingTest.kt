@@ -14,6 +14,7 @@ import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.Transaction
 import io.earlisreal.ejournal.ui.chart.canvas.markersFor
 import java.awt.image.BufferedImage
+import java.awt.print.PageFormat
 import java.awt.print.Printable
 import java.io.File
 import java.nio.file.Files
@@ -33,17 +34,72 @@ class TradePrintingTest {
     @Test fun sheetsPaginateInSourceOrderAndKeepPartialPages() = runBlocking {
         val positions = List(9) { fixture("TEST${it + 1}") }
         for (count in listOf(1, 4, 5, 9)) {
-            val pages = loadPrintPages(positions.take(count), PrintLayout.FOUR_TRADES, null, PositionChartData(ChartRepository()))
+            val pages = loadPrintPages(positions.take(count), PrintLayout(4, 1), null, PositionChartData(ChartRepository()))
             assertEquals((count + 3) / 4, pages.size)
             assertEquals(positions.take(count), pages.flatten().map { it.position })
             assertTrue(pages.flatten().all { it.timeframe == ChartTimeframe.ONE_MIN })
         }
-        for (layout in PrintLayout.entries) for (mm in listOf(5, 10, 15)) {
+        val layouts = tradesPerPageOptions.flatMap { trades ->
+            timeframeCountOptions(trades).flatMap { count ->
+                PrintOrientation.entries.map { orientation -> PrintLayout(trades, count, orientation) }
+            }
+        }
+        for (layout in layouts) for (mm in listOf(5, 10, 15)) {
             val document = TradePrintDocument(layout, emptyList(), PrintStyle(marginMm = mm))
             val bounds = document.chartBounds()
+            assertEquals(layout.perPage * layout.timeframesPerTrade, bounds.size)
+            assertTrue(bounds.all { it.width > 0 && it.height > 0 })
             val margin = mmToPoints(mm)
             assertTrue(bounds.all { it.left >= margin && it.top >= margin && it.right <= layout.width - margin + 0.01f && it.bottom <= layout.height - margin + 0.01f })
             assertTrue(bounds.indices.all { first -> bounds.drop(first + 1).none { it.overlaps(bounds[first]) } })
+        }
+    }
+
+    @Test fun threeTradeDualReflowsChartPairsAndKeepsTheLastTradeOnItsOwnPage() = runBlocking {
+        val positions = List(4) { fixture("TEST${it + 1}") }
+        val source = PositionChartData(ChartRepository(dropSecond = true))
+        val pair = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+        for (orientation in PrintOrientation.entries) {
+            val layout = PrintLayout(3, 2, orientation)
+            val pages = loadPrintPages(positions, layout, null, source, pair)
+            assertEquals(listOf(6, 2), pages.map { it.size })
+            assertEquals(positions.flatMap { trade -> pair.map { trade to it } },
+                pages.flatten().map { it.position to it.timeframe })
+            val document = TradePrintDocument(layout, pages, PrintStyle())
+            val headers = document.headerBounds()
+            val bounds = document.chartBounds()
+            assertEquals(3, headers.size)
+            if (orientation == PrintOrientation.PORTRAIT) {
+                assertTrue(headers.zipWithNext().all { (first, next) -> first.left == next.left && first.top < next.top })
+                assertEquals(bounds[0].top, bounds[1].top)
+                assertTrue(bounds[0].right < bounds[1].left)
+            } else {
+                assertTrue(headers.zipWithNext().all { (first, next) -> first.top == next.top && first.left < next.left })
+                assertEquals(bounds[0].left, bounds[1].left)
+                assertTrue(bounds[0].bottom < bounds[1].top)
+            }
+            assertTrue(document.printable)
+            assertTrue(pages.flatten().filter { it.timeframe == ChartTimeframe.TEN_SEC }
+                .all { it.unavailable == "10s data unavailable" })
+        }
+    }
+
+    @Test fun denseDualSheetsRenderEveryTradeAtTheLargestMargin() = runBlocking {
+        val positions = List(8) { fixture("TEST${it + 1}") }
+        val source = PositionChartData(ChartRepository())
+        for (orientation in PrintOrientation.entries) {
+            val layout = PrintLayout(8, 2, orientation)
+            val pages = loadPrintPages(positions, layout, null, source, batchDualTimeframes)
+            val document = TradePrintDocument(layout, pages, PrintStyle(marginMm = 15))
+            val rendered = renderTradePage(document, 0, 72)
+            assertEquals(ceil(layout.width).toInt(), rendered.width)
+            assertEquals(ceil(layout.height).toInt(), rendered.height)
+            for (bounds in document.chartBounds()) {
+                val width = bounds.width.toInt() - 2
+                val height = bounds.height.toInt() - 2
+                val pixels = rendered.getRGB(ceil(bounds.left).toInt(), ceil(bounds.top).toInt(), width, height, null, 0, width)
+                assertTrue(pixels.any { pixel -> (pixel shr 16 and 255) != (pixel and 255) })
+            }
         }
     }
 
@@ -51,31 +107,144 @@ class TradePrintingTest {
         val position = fixture()
         val incomplete = ChartRepository(dropSecond = true)
         val source = PositionChartData(incomplete, cacheReads = true)
-        val first = loadPrintPages(listOf(position), PrintLayout.DUAL_PORTRAIT, null, source).single()
+        val first = loadPrintPages(listOf(position), PrintLayout(1, 2), null, source, analysisDualTimeframes).single()
         assertTrue(first.first().bars.isNotEmpty())
         assertEquals("10s data unavailable", first.last().unavailable)
-        assertEquals(first, loadPrintPages(listOf(position), PrintLayout.DUAL_LANDSCAPE, null, source).single())
+        assertEquals(first, loadPrintPages(listOf(position), PrintLayout(1, 2, PrintOrientation.LANDSCAPE), null, source, analysisDualTimeframes).single())
         assertEquals(2, incomplete.reads)
-        val unavailable = loadPrintPages(listOf(position), PrintLayout.DUAL_PORTRAIT, null,
-            PositionChartData(ChartRepository(readError = true))).single()
+        val unavailable = loadPrintPages(listOf(position), PrintLayout(1, 2), null,
+            PositionChartData(ChartRepository(readError = true)), analysisDualTimeframes).single()
         assertEquals("Could not read 10s chart data", unavailable.last().unavailable)
-        assertFalse(TradePrintDocument(PrintLayout.DUAL_PORTRAIT, listOf(unavailable), PrintStyle()).printable)
-        val adjacent = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, ChartTimeframe.ONE_MIN,
+        assertFalse(TradePrintDocument(PrintLayout(1, 2), listOf(unavailable), PrintStyle()).printable)
+        val adjacent = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN,
             PositionChartData(ChartRepository(adjacentMinute = true))).single().single()
         assertEquals("1m data unavailable", adjacent.unavailable)
     }
 
-    @Test fun executionSnapshotsRequireVerifiedFills() = runBlocking {
+    @Test fun fourTimeframesKeepOneTradePerPageAndHonorPanelOrder() = runBlocking {
+        val positions = listOf(fixture(), fixture("NEXT"))
+        val source = PositionChartData(ChartRepository(dropSecond = true), cacheReads = true)
+        val layout = PrintLayout(1, 4)
+        val defaultPages = loadPrintPages(positions, layout, null, source, PrintTimeframePreset.EXECUTION.timeframes)
+        assertEquals(positions, defaultPages.map { page -> page.map { it.position }.distinct().single() })
+        assertEquals(PrintTimeframePreset.EXECUTION.timeframes, defaultPages.first().map { it.timeframe })
+        assertTrue(defaultPages.all { it.last().unavailable == "10s data unavailable" })
+
+        val custom = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.FIVE_MIN)
+        val customPages = loadPrintPages(positions, layout, ChartTimeframe.TEN_SEC, source, panelTimeframes = custom)
+        for (page in customPages) {
+            assertEquals(custom, page.map { it.timeframe })
+            assertTrue(page.all { it.bars.isNotEmpty() && it.unavailable == null })
+        }
+        val document = TradePrintDocument(layout, customPages, PrintStyle())
+        val bounds = document.chartBounds()
+        val header = document.headerBounds().single()
+        val referenceGrid = TradePrintDocument(PrintLayout(4, 1), emptyList(), PrintStyle()).chartBounds()
+        assertEquals(referenceGrid.map { it.left to it.right }, bounds.map { it.left to it.right })
+        assertEquals(header.top, referenceGrid.first().top)
+        assertEquals(header.bottom, bounds.first().top)
+        assertEquals(referenceGrid.last().bottom, bounds.last().bottom, 0.01f)
+    }
+
+    @Test fun fourTimeframesRenderTradeDetailsOnlyInThePageHeader() = runBlocking {
         val position = fixture()
-        val source = PositionChartData(ChartRepository(), cacheReads = true)
-        val charts = loadPrintPages(listOf(position), PrintLayout.SEQUENCE, null, source).single()
-        assertEquals(listOf(null, "First entry", "Final exit", "After exit"), charts.map { it.stage })
-        assertTrue(charts.all { it.bars.isNotEmpty() })
-        val after = charts.last()
-        assertTrue(after.bars[after.window.startIndex].timestamp > position.exitDatetime)
-        val unverified = position.copy(transactions = position.transactions.map { it.copy(verifiedExecutionInstant = null) })
-        val unverifiedCharts = loadPrintPages(listOf(unverified), PrintLayout.SEQUENCE, null, source).single()
-        assertTrue(unverifiedCharts.drop(1).all { it.unavailable == "Execution time unverified" })
+        val layout = PrintLayout(1, 4)
+        val pages = loadPrintPages(listOf(position), layout, null, PositionChartData(ChartRepository(dropSecond = true)), PrintTimeframePreset.EXECUTION.timeframes)
+        val document = TradePrintDocument(layout, pages, PrintStyle(showMarkers = false))
+        val renamed = document.copy(pages = pages.map { page -> page.map { it.copy(position = position.copy(symbol = "NEXT")) } })
+        val withPnl = document.copy(style = document.style.copy(showPnl = true))
+
+        val original = renderTradePage(document, 0, 72)
+        val chartTop = ceil(document.headerBounds().single().bottom).toInt()
+        val headerPixels = original.getRGB(0, 0, original.width, chartTop, null, 0, original.width)
+        val chartHeight = original.height - chartTop
+        val chartPixels = original.getRGB(0, chartTop, original.width, chartHeight, null, 0, original.width)
+        for (variant in listOf(renamed, withPnl)) {
+            val rendered = renderTradePage(variant, 0, 72)
+            assertFalse(headerPixels.contentEquals(rendered.getRGB(0, 0, rendered.width, chartTop, null, 0, rendered.width)))
+            assertContentEquals(chartPixels, rendered.getRGB(0, chartTop, rendered.width, chartHeight, null, 0, rendered.width))
+        }
+    }
+
+    @Test fun dualLayoutsUseTheSelectedPairInPanelOrderForEachTrade() = runBlocking {
+        val positions = listOf(fixture(), fixture("NEXT"))
+        val source = PositionChartData(ChartRepository(dropSecond = true), cacheReads = true)
+        val pair = listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.DAILY)
+        for (layout in listOf(PrintLayout(1, 2), PrintLayout(1, 2, PrintOrientation.LANDSCAPE))) {
+            val pages = loadPrintPages(positions, layout, ChartTimeframe.FIVE_MIN, source, pair)
+            assertEquals(positions, pages.map { page -> page.map { it.position }.distinct().single() })
+            for (page in pages) {
+                assertEquals(pair, page.map { it.timeframe })
+                assertTrue(page.all { it.bars.isNotEmpty() })
+            }
+        }
+    }
+
+    @Test fun defaultAnalysisLayoutChecksTheSavedPair() = runBlocking {
+        val position = fixture()
+        val source = PositionChartData(ChartRepository(dropSecond = true), cacheReads = true)
+        assertEquals(PrintLayout(1, 1), defaultAnalysisPrintLayout(position, source, null))
+        assertEquals(
+            PrintLayout(1, 2),
+            defaultAnalysisPrintLayout(position, source, listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN)),
+        )
+    }
+
+    @Test fun twoTradeDualPagesKeepPairsTogetherAndRepackAfterRemoval() = runBlocking {
+        val trades = listOf(fixture("FIRST"), fixture("SECOND"), fixture("THIRD"))
+        val layout = PrintLayout(2, 2)
+        val source = PositionChartData(ChartRepository(dropSecond = true))
+        val defaults = listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN)
+        for (count in 1..3) {
+            val selected = trades.take(count)
+            val pages = loadPrintPages(selected, layout, null, source, defaults)
+            assertEquals(selected.chunked(2), pages.map { page -> page.chunked(2).map { it.first().position } })
+            assertEquals(selected.flatMap { trade -> defaults.map { trade to it } },
+                pages.flatten().map { it.position to it.timeframe })
+        }
+
+        val remaining = listOf(trades.first(), trades.last())
+        val pair = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+        val pages = loadPrintPages(remaining, layout, null, source, pair)
+        assertEquals(remaining.flatMap { trade -> pair.map { trade to it } },
+            pages.single().map { it.position to it.timeframe })
+        assertTrue(pages.single().chunked(2).all { (left, right) ->
+            left.bars.isNotEmpty() && right.unavailable == "10s data unavailable"
+        })
+        assertTrue(TradePrintDocument(layout, pages, PrintStyle()).printable)
+        val missing = loadPrintPages(trades, layout, null, PositionChartData(ChartRepository(readError = true)), batchDualTimeframes)
+        assertFalse(TradePrintDocument(layout, missing, PrintStyle()).printable)
+    }
+
+    @Test fun twoTradeDualPdfKeepsTheLastRowBlank() = runBlocking<Unit> {
+        val trades = listOf(fixture("FIRST"), fixture("SECOND"), fixture("THIRD"))
+        val layout = PrintLayout(2, 2)
+        val pages = loadPrintPages(trades, layout, null, PositionChartData(ChartRepository()), batchDualTimeframes)
+        val document = TradePrintDocument(layout, pages, PrintStyle(showPnl = true))
+        val blankRowTop = ceil(document.headerBounds().last().top).toInt()
+        val full = renderTradePage(document, 0, 72)
+        val partial = renderTradePage(document, 1, 72)
+        fun bottomPixels(image: BufferedImage) =
+            image.getRGB(0, blankRowTop, image.width, image.height - blankRowTop, null, 0, image.width)
+        assertTrue(bottomPixels(full).any { it != java.awt.Color.WHITE.rgb })
+        assertTrue(bottomPixels(partial).all { it == java.awt.Color.WHITE.rgb })
+
+        val pdf = Files.createTempFile("ejournal-two-trade-dual-", ".pdf")
+        try {
+            writeTradeChartsPdf(document, pdf)
+            Loader.loadPDF(pdf.toFile()).use {
+                assertEquals(2, it.numberOfPages)
+                for (page in it.pages) {
+                    assertEquals(layout.width, page.mediaBox.width, 0.01f)
+                    assertEquals(layout.height, page.mediaBox.height, 0.01f)
+                }
+            }
+            System.getenv("EJOURNAL_PRINT_SAMPLES")?.let { output ->
+                pdf.toFile().copyTo(File(File(output).apply { mkdirs() }, "two-trade-dual.pdf"), overwrite = true)
+            }
+        } finally {
+            Files.deleteIfExists(pdf)
+        }
     }
 
     @Test fun tenSecondChartsKeepAllFillsAndStopAtTheFirstPostExitGap() = runBlocking {
@@ -85,21 +254,15 @@ class TradePrintingTest {
         val source = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
             timeframe == Timeframe.TEN_SECONDS && time in missing
         }))
-        val charts = loadPrintPages(listOf(position), PrintLayout.SEQUENCE, null, source).single()
-        for (chart in charts.drop(1)) {
-            assertEquals(cutoff, chart.bars.last().timestamp)
-            assertEquals(position.transactions.size, markersFor(position, chart.bars, chart.timeframe).size)
-        }
-        val after = charts.last()
-        assertEquals(cutoff, after.bars[after.window.startIndex].timestamp)
-        assertEquals(1, after.window.visibleBars)
+        val chart = loadPrintPages(listOf(position), PrintLayout(1, 2), null, source, analysisDualTimeframes).single().last()
+        assertEquals(cutoff, chart.bars.last().timestamp)
+        assertEquals(position.transactions.size, markersFor(position, chart.bars, chart.timeframe).size)
 
         val immediateGap = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
             timeframe == Timeframe.TEN_SECONDS && time == cutoff
         }))
-        val afterGap = loadPrintPages(listOf(position), PrintLayout.SEQUENCE, null, immediateGap).single().last()
-        assertTrue(afterGap.bars.isEmpty())
-        assertEquals("No 10s data after exit", afterGap.unavailable)
+        val afterGap = loadPrintPages(listOf(position), PrintLayout(1, 2), null, immediateGap, analysisDualTimeframes).single().last()
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 30, 10), afterGap.bars.last().timestamp)
     }
 
     @Test fun gapsFollowThePrintedTimeframeAfterAggregation() = runBlocking {
@@ -110,14 +273,14 @@ class TradePrintingTest {
             timeframe == Timeframe.ONE_MINUTE && (time == missingMinute || time in missingRange)
         }), cacheReads = true)
         val charts = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.FIFTEEN_MIN).map { timeframe ->
-            loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, timeframe, source).single().single()
+            loadPrintPages(listOf(position), PrintLayout(1, 1), timeframe, source).single().single()
         }
         assertEquals(
             listOf(31, 35, 30).map { LocalDateTime(2026, 10, 12, 9, it) },
             charts.take(3).map { it.bars.last().timestamp },
         )
         for (timeframe in listOf(ChartTimeframe.DAILY, ChartTimeframe.WEEKLY)) {
-            val chart = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, timeframe, source).single().single()
+            val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), timeframe, source).single().single()
             assertTrue(chart.bars.last().timestamp.date > position.exitDatetime.date)
         }
     }
@@ -126,22 +289,58 @@ class TradePrintingTest {
         val position = fixture()
         val exitCandle = LocalDateTime(2026, 10, 12, 9, 30)
         val source = PositionChartData(ChartRepository(omitBar = { _, time -> time == exitCandle }))
-        val chart = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, ChartTimeframe.ONE_MIN, source).single().single()
+        val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN, source).single().single()
         assertEquals(LocalDateTime(2026, 10, 12, 9, 29), chart.bars.last().timestamp)
 
         val laterOnly = PositionChartData(ChartRepository(omitBar = { _, time -> time <= exitCandle }))
-        val unavailable = loadPrintPages(listOf(position), PrintLayout.FULL_PAGE, ChartTimeframe.ONE_MIN, laterOnly).single().single()
+        val unavailable = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN, laterOnly).single().single()
         assertTrue(unavailable.bars.isEmpty())
         assertEquals("1m data unavailable", unavailable.unavailable)
+    }
+
+    @Test fun directPrintingDrawsTheChartsWhenTheSpoolerReportsDifferentPageGeometry() = runBlocking {
+        val layout = PrintLayout(1, 4)
+        val pages = loadPrintPages(listOf(fixture()), layout, null, PositionChartData(ChartRepository()), PrintTimeframePreset.EXECUTION.timeframes)
+        val document = TradePrintDocument(layout, pages, PrintStyle())
+        val printable = TradePrintable(document)
+        val reverseLandscape = a4Format(landscape = true).apply {
+            orientation = PageFormat.REVERSE_LANDSCAPE
+            paper = paper.apply { setImageableArea(10.0, 10.0, width - 20.0, height - 20.0) }
+        }
+        val tighterMargins = a4Format(landscape = true).apply {
+            paper = paper.apply { setImageableArea(64.0, 48.0, width - 104.0, height - 128.0) }
+        }
+        for (format in listOf(reverseLandscape, tighterMargins)) {
+            val sheet = BufferedImage(ceil(format.width).toInt(), ceil(format.height).toInt(), BufferedImage.TYPE_INT_RGB)
+            val graphics = sheet.createGraphics()
+            try {
+                assertEquals(Printable.PAGE_EXISTS, printable.print(graphics, format, 0))
+                assertEquals(Printable.NO_SUCH_PAGE, printable.print(graphics, format, 1))
+            } finally {
+                graphics.dispose()
+            }
+            val left = ceil(format.imageableX).toInt() + 2
+            val top = ceil(format.imageableY).toInt() + 2
+            val width = format.imageableWidth.toInt() - 4
+            val height = format.imageableHeight.toInt() - 4
+            // Color from the candles or volume bars confirms the chart reached the printable area.
+            assertTrue(sheet.getRGB(left, top, width, height, null, 0, width).any { pixel ->
+                val red = (pixel shr 16) and 255
+                val green = (pixel shr 8) and 255
+                val blue = pixel and 255
+                maxOf(red, green, blue) - minOf(red, green, blue) > 40
+            })
+        }
     }
 
     @Test fun rendererHasPhysicalMarginsAndTwoIndependentVisibilityControls() = runBlocking<Unit> {
         val positions = listOf(fixture(), fixture("SHORT", TradeDirection.SHORT), fixture("GAP"), fixture("FOUR"))
         val source = PositionChartData(ChartRepository(dropSecond = false), cacheReads = true)
-        val portraitPages = loadPrintPages(positions.take(1), PrintLayout.DUAL_PORTRAIT, null, source)
-        val portrait = TradePrintDocument(PrintLayout.DUAL_PORTRAIT, portraitPages, PrintStyle(marginMm = 5))
-        val fourPages = loadPrintPages(positions, PrintLayout.FOUR_TRADES, null, source)
-        val four = TradePrintDocument(PrintLayout.FOUR_TRADES, fourPages, PrintStyle(grayscale = true))
+        val pair = listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN)
+        val portraitPages = loadPrintPages(positions.take(1), PrintLayout(1, 2), null, source, pair)
+        val portrait = TradePrintDocument(PrintLayout(1, 2), portraitPages, PrintStyle(marginMm = 5))
+        val fourPages = loadPrintPages(positions, PrintLayout(4, 1), null, source)
+        val four = TradePrintDocument(PrintLayout(4, 1), fourPages, PrintStyle(grayscale = true))
         val images = listOf(false, true).flatMap { pnl ->
             listOf(false, true).map { marks ->
                 renderTradePage(four.copy(style = four.style.copy(showPnl = pnl, showMarkers = marks)), 0, 72)
@@ -149,7 +348,8 @@ class TradePrintingTest {
         }
         val hashes = images.map { image -> image.getRGB(0, 0, image.width, image.height, null, 0, image.width).contentHashCode() }
         assertEquals(4, hashes.distinct().size)
-        assertTrue(images.first().getRGB(0, 0, images.first().width, images.first().height, null, 0, images.first().width).all {
+        val grayscaleImage = images.last()
+        assertTrue(grayscaleImage.getRGB(0, 0, grayscaleImage.width, grayscaleImage.height, null, 0, grayscaleImage.width).all {
             val blue = it and 255
             blue == it.shr(8).and(255) && blue == it.shr(16).and(255)
         })
@@ -169,13 +369,15 @@ class TradePrintingTest {
         val multiPage = four.copy(pages = four.pages + listOf(four.pages.first().take(1)))
         val pdf = Files.createTempFile("ejournal-chart-test-", ".pdf")
         try {
-            writeTradeChartsPdf(multiPage, pdf)
-            Loader.loadPDF(pdf.toFile()).use {
-                assertEquals(2, it.numberOfPages)
-                for (page in it.pages) {
-                    assertEquals(four.layout.width, page.mediaBox.width, 0.01f)
-                    assertEquals(four.layout.height, page.mediaBox.height, 0.01f)
-                    assertEquals(0, page.rotation)
+            for (document in listOf(multiPage, portrait)) {
+                writeTradeChartsPdf(document, pdf)
+                Loader.loadPDF(pdf.toFile()).use {
+                    assertEquals(document.pages.size, it.numberOfPages)
+                    for (page in it.pages) {
+                        assertEquals(document.layout.width, page.mediaBox.width, 0.01f)
+                        assertEquals(document.layout.height, page.mediaBox.height, 0.01f)
+                        assertEquals(0, page.rotation)
+                    }
                 }
             }
         } finally {
@@ -186,12 +388,18 @@ class TradePrintingTest {
         System.getenv("EJOURNAL_PRINT_SAMPLES")?.let { output ->
             val directory = File(output).apply { mkdirs() }
             val densePositions = positions + positions.map { it.copy(symbol = "X${it.symbol}") }
-            val samples = listOf("portrait" to portrait, "four-trade" to four) + listOf(
-                "two-trade" to PrintLayout.TWO_TRADES, "six-trade" to PrintLayout.SIX_TRADES, "eight-trade" to PrintLayout.EIGHT_TRADES,
-                "full-page" to PrintLayout.FULL_PAGE, "dual-landscape" to PrintLayout.DUAL_LANDSCAPE,
-                "context" to PrintLayout.CONTEXT, "sequence" to PrintLayout.SEQUENCE,
+            val fourColor = four.copy(style = four.style.copy(grayscale = false))
+            val samples = listOf("portrait" to portrait, "four-trade" to four, "four-trade-color" to fourColor) + listOf(
+                "two-trade" to PrintLayout(2, 1), "six-trade" to PrintLayout(6, 1), "eight-trade" to PrintLayout(8, 1),
+                "full-page" to PrintLayout(1, 1), "dual-landscape" to PrintLayout(1, 2, PrintOrientation.LANDSCAPE),
+                "four-timeframes" to PrintLayout(1, 4),
             ).map { (name, layout) ->
-                val pages = loadPrintPages(densePositions.take(layout.perPage), layout, null, source)
+                val panels = when (layout.timeframesPerTrade) {
+                    2 -> pair
+                    4 -> PrintTimeframePreset.EXECUTION.timeframes
+                    else -> null
+                }
+                val pages = loadPrintPages(densePositions.take(layout.perPage), layout, null, source, panels)
                 name to TradePrintDocument(layout, pages, PrintStyle(grayscale = true))
             }
             for ((name, document) in samples) {

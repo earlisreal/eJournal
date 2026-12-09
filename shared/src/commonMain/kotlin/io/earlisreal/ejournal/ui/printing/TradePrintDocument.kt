@@ -3,7 +3,6 @@ package io.earlisreal.ejournal.ui.printing
 import androidx.compose.ui.geometry.Rect
 import io.earlisreal.ejournal.domain.analytics.TradeType
 import io.earlisreal.ejournal.domain.analytics.classifyTradeType
-import io.earlisreal.ejournal.domain.analytics.verifiedHoldSeconds
 import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.BarAggregator
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
@@ -14,29 +13,68 @@ import io.github.earlisreal.wickplot.ChartInitialView
 import io.github.earlisreal.wickplot.TradeFramingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
-internal enum class PrintLayout(val label: String, val columns: Int = 1, val rows: Int = 1) {
-    DUAL_PORTRAIT("Dual timeframe · Portrait"),
-    FULL_PAGE("Full-page chart"),
-    FOUR_TRADES("Four trades per page", 2, 2),
-    DUAL_LANDSCAPE("Dual timeframe · Landscape"),
-    CONTEXT("Context and execution"),
-    SEQUENCE("Execution sequence"),
-    TWO_TRADES("Two trades per page", 2, 1),
-    SIX_TRADES("Six trades per page", 3, 2),
-    EIGHT_TRADES("Eight trades per page", 4, 2);
+internal val analysisDualTimeframes = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
+internal val batchDualTimeframes = listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN)
+internal const val DEFAULT_BATCH_TRADES_PER_PAGE = 4
+internal val tradesPerPageOptions = listOf(1, 2, 3, 4, 6, 8)
 
-    val perPage get() = columns * rows
-    val landscape get() = this != DUAL_PORTRAIT
+internal fun timeframeCountOptions(tradesPerPage: Int) =
+    if (tradesPerPage <= 2) listOf(1, 2, 4) else listOf(1, 2)
+
+@Serializable
+internal enum class PrintOrientation(val label: String) {
+    PORTRAIT("Portrait"),
+    LANDSCAPE("Landscape"),
+}
+
+internal data class PrintLayout(
+    val perPage: Int,
+    val timeframesPerTrade: Int,
+    val orientation: PrintOrientation = defaultPrintOrientation(perPage, timeframesPerTrade),
+) {
+    init {
+        require(perPage in tradesPerPageOptions && timeframesPerTrade in timeframeCountOptions(perPage))
+    }
+
+    val landscape get() = orientation == PrintOrientation.LANDSCAPE
     val width get() = mmToPoints(if (landscape) 297 else 210)
     val height get() = mmToPoints(if (landscape) 210 else 297)
+
+    val tradeColumns get() = when {
+        perPage == 1 -> 1
+        perPage == 2 -> if (landscape && timeframesPerTrade == 1) 2 else 1
+        perPage == 3 -> if (landscape) 3 else 1
+        landscape -> perPage / 2
+        else -> 2
+    }
+
+    val dualSideBySide get() = timeframesPerTrade == 2 && when (perPage) {
+        1, 2 -> landscape
+        3 -> !landscape
+        else -> false
+    }
+}
+
+internal fun defaultPrintOrientation(tradesPerPage: Int, timeframesPerTrade: Int) =
+    if (tradesPerPage == 1 && timeframesPerTrade == 2) PrintOrientation.PORTRAIT else PrintOrientation.LANDSCAPE
+
+internal enum class PrintTimeframePreset(val label: String, val timeframes: List<ChartTimeframe>) {
+    EXECUTION(
+        "Execution", listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC),
+    ),
+    DAILY_CONTEXT(
+        "Daily context", listOf(ChartTimeframe.DAILY, ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN),
+    ),
+    SWING(
+        "Swing", listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.FIVE_MIN),
+    ),
 }
 
 internal fun mmToPoints(mm: Int): Float = mm * 72f / 25.4f
@@ -51,7 +89,8 @@ internal data class PrintStyle(
     val grayscale: Boolean = false,
     val showPnl: Boolean = false,
     val showMarkers: Boolean = true,
-    val widerExecution: Boolean = false,
+    @SerialName("widerExecution")
+    val widerRightChart: Boolean = false,
 )
 
 internal data class PrintChart(
@@ -59,7 +98,6 @@ internal data class PrintChart(
     val timeframe: ChartTimeframe,
     val bars: List<Bar> = emptyList(),
     val window: BarWindow = BarWindow(0, 0),
-    val stage: String? = null,
     val unavailable: String? = null,
 ) {
     val intraday get() = timeframe != ChartTimeframe.DAILY && timeframe != ChartTimeframe.WEEKLY
@@ -73,28 +111,35 @@ internal data class TradePrintDocument(
 ) {
     val printable get() = pages.any { page -> page.any { it.bars.isNotEmpty() } }
 
-    fun chartBounds(): List<Rect> {
-        val area = Rect(margins.left, margins.top, layout.width - margins.right, layout.height - margins.bottom)
-        val gap = mmToPoints(3)
-        val vertical = area.height - gap
-        val horizontal = area.width - gap
-        val split = horizontal * if (style.widerExecution) 0.35f else 0.5f
-        return when (layout) {
-            PrintLayout.DUAL_PORTRAIT -> {
-                val y = area.top + vertical * 0.4f
+    private val printableArea get() = Rect(margins.left, margins.top, layout.width - margins.right, layout.height - margins.bottom)
+
+    private val gap = mmToPoints(3)
+    private val headerHeight = 32f
+
+    private fun tradeSlots() = grid(printableArea, layout.tradeColumns, layout.perPage / layout.tradeColumns, gap)
+
+    private val hasSharedHeaders get() = layout.timeframesPerTrade == 4 ||
+        (layout.perPage > 1 && layout.timeframesPerTrade == 2)
+
+    fun headerBounds(): List<Rect> = if (hasSharedHeaders) {
+        tradeSlots().map { it.copy(bottom = it.top + headerHeight) }
+    } else emptyList()
+
+    fun chartBounds(): List<Rect> = tradeSlots().flatMap { slot ->
+        val area = if (hasSharedHeaders) slot.copy(top = slot.top + headerHeight) else slot
+        when {
+            layout.timeframesPerTrade == 1 -> listOf(area)
+            layout.timeframesPerTrade == 4 -> grid(area, 2, 2, gap)
+            layout.perPage == 1 && layout.dualSideBySide -> {
+                val x = area.left + (area.width - gap) * if (style.widerRightChart) 0.35f else 0.5f
+                listOf(area.copy(right = x), area.copy(left = x + gap))
+            }
+            layout.perPage == 1 -> {
+                val y = area.top + (area.height - gap) * 0.4f
                 listOf(area.copy(bottom = y), area.copy(top = y + gap))
             }
-            PrintLayout.DUAL_LANDSCAPE -> listOf(area.copy(right = area.left + split), area.copy(left = area.left + split + gap))
-            PrintLayout.CONTEXT -> {
-                val x = area.left + horizontal * 0.4f
-                val y = area.top + vertical * 0.5f
-                listOf(area.copy(right = x, bottom = y), area.copy(right = x, top = y + gap), area.copy(left = x + gap))
-            }
-            PrintLayout.SEQUENCE -> {
-                val y = area.top + vertical * 0.47f
-                listOf(area.copy(bottom = y)) + grid(area.copy(top = y + gap), 3, 1, gap)
-            }
-            else -> grid(area, layout.columns, layout.rows, gap)
+            layout.dualSideBySide -> grid(area, 2, 1, gap)
+            else -> grid(area, 1, 2, gap)
         }
     }
 }
@@ -112,11 +157,23 @@ private fun grid(area: Rect, columns: Int, rows: Int, gap: Float): List<Rect> {
 internal fun usualPrintTimeframe(position: ClosedPosition): ChartTimeframe =
     if (classifyTradeType(position) == TradeType.DAY) ChartTimeframe.ONE_MIN else ChartTimeframe.DAILY
 
+internal suspend fun defaultAnalysisPrintLayout(
+    position: ClosedPosition,
+    source: PositionChartData,
+    dualTimeframes: List<ChartTimeframe>?,
+): PrintLayout {
+    val dual = PrintLayout(1, 2)
+    val canUseDual = usualPrintTimeframe(position) == ChartTimeframe.ONE_MIN &&
+        loadPrintPages(listOf(position), dual, null, source, dualTimeframes ?: analysisDualTimeframes).single().all { it.bars.isNotEmpty() }
+    return if (canUseDual) dual else PrintLayout(1, 1)
+}
+
 internal suspend fun loadPrintPages(
     positions: List<ClosedPosition>,
     layout: PrintLayout,
     timeframe: ChartTimeframe?,
     source: PositionChartData,
+    panelTimeframes: List<ChartTimeframe>? = null,
 ): List<List<PrintChart>> {
     suspend fun chart(position: ClosedPosition, tf: ChartTimeframe): PrintChart {
         coroutineContext.ensureActive()
@@ -137,25 +194,11 @@ internal suspend fun loadPrintPages(
         }
     }
 
-    return when (layout) {
-        PrintLayout.DUAL_PORTRAIT, PrintLayout.DUAL_LANDSCAPE -> positions.map { position ->
-            listOf(chart(position, ChartTimeframe.ONE_MIN), chart(position, ChartTimeframe.TEN_SEC))
-        }
-        PrintLayout.CONTEXT -> positions.map { position ->
-            listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC).map { chart(position, it) }
-        }
-        PrintLayout.SEQUENCE -> positions.map { position ->
-            val overview = chart(position, ChartTimeframe.ONE_MIN)
-            val execution = chart(position, ChartTimeframe.TEN_SEC)
-            listOf(
-                overview,
-                execution.snapshot("First entry", position.entryDatetime),
-                execution.snapshot("Final exit", position.exitDatetime),
-                execution.snapshot("After exit", position.exitDatetime, after = true),
-            )
-        }
-        else -> positions.chunked(layout.perPage).map { page ->
-            page.map { chart(it, timeframe ?: usualPrintTimeframe(it)) }
+    require((panelTimeframes?.size ?: 1) == layout.timeframesPerTrade)
+    return positions.chunked(layout.perPage).map { page ->
+        page.flatMap { position ->
+            val selected = panelTimeframes ?: listOf(timeframe ?: usualPrintTimeframe(position))
+            selected.map { chart(position, it) }
         }
     }
 }
@@ -175,21 +218,4 @@ private fun List<Bar>.throughContiguousExitContext(position: ClosedPosition, bar
         }
     }
     return subList(0, last + 1)
-}
-
-private fun PrintChart.snapshot(stage: String, time: LocalDateTime, after: Boolean = false): PrintChart {
-    val at = bars.binarySearchBy(time) { it.timestamp }.let { if (it >= 0) it else -it - 2 }
-    val failure = when {
-        unavailable != null -> unavailable
-        position.verifiedHoldSeconds() == null -> "Execution time unverified"
-        at < 0 -> "No 10s data at execution"
-        after && at == bars.lastIndex -> "No 10s data after exit"
-        else -> null
-    }
-    if (failure != null) return copy(bars = emptyList(), stage = stage, unavailable = failure)
-    val anchor = time.toInstant(TimeZone.UTC)
-    val start = if (after) at + 1 else bars.indexOfFirst { it.timestamp.toInstant(TimeZone.UTC) >= anchor - 90.seconds }
-    val end = bars.indexOfLast { it.timestamp.toInstant(TimeZone.UTC) <= anchor + if (after) 180.seconds else 90.seconds }
-    if (end < start) return copy(bars = emptyList(), stage = stage, unavailable = "No 10s data after exit")
-    return copy(window = BarWindow(start, end - start + 1), stage = stage)
 }

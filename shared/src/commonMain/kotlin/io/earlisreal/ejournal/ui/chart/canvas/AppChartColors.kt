@@ -6,6 +6,12 @@ import io.github.earlisreal.wickplot.ChartColors
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.theme.AppColors
 
+internal val tradeBuyMarkerColor = Color(0xFFA5D6A7)
+
+// Each chart shows one position, so a sell opens a short or closes a long.
+internal fun tradeSellMarkerColor(direction: TradeDirection): Color =
+    if (direction == TradeDirection.SHORT) Color(0xFF2196F3) else Color(0xFFF48FB1)
+
 /** Bridges the app theme and position direction onto the chart library's [ChartColors]. */
 fun chartColorsFrom(c: AppColors, direction: TradeDirection = TradeDirection.LONG): ChartColors {
     val dark = c.contentBackground.luminance() < 0.5f
@@ -19,9 +25,8 @@ fun chartColorsFrom(c: AppColors, direction: TradeDirection = TradeDirection.LON
         crosshair = Color(0xFF787B86),
         legendBg = Color.Transparent,
         legendText = if (dark) Color(0xFFD1D4DC) else Color(0xFF131722),
-        // Each chart shows one Position, so a sell opens a short or closes a long.
-        buyMarker = Color(0xFFA5D6A7),
-        sellMarker = if (direction == TradeDirection.SHORT) Color(0xFF2196F3) else Color(0xFFF48FB1),
+        buyMarker = tradeBuyMarkerColor,
+        sellMarker = tradeSellMarkerColor(direction),
         overlay = c.profit,
     )
 }

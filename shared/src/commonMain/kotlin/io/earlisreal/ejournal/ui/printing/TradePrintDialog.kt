@@ -118,21 +118,24 @@ private fun TradePrintPreview(
     val scope = rememberCoroutineScope()
     val source = remember(repository) { PositionChartData(repository, cacheReads = true) }
     val batch = request.mode != TradePrintMode.ANALYSIS
-    val layouts = remember(batch) { PrintLayout.entries.filter { batch || it.perPage == 1 } }
     var preferences by remember(request, settingsRepository) {
         mutableStateOf(settingsRepository.loadTradePrintPreferences())
     }
-    var defaultLayout by remember(request) { mutableStateOf(PrintLayout.FOUR_TRADES.takeIf { batch }) }
+    var defaultLayout by remember(request) { mutableStateOf(PrintLayout(DEFAULT_BATCH_TRADES_PER_PAGE, 1).takeIf { batch }) }
     var pageIndex by remember { mutableStateOf(0) }
     var pending by remember { mutableStateOf<PreparedTradePrint?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var savedPdf by remember { mutableStateOf(false) }
     val mode = preferences.mode(batch)
-    val activeLayout = mode.layout?.takeIf { it in layouts } ?: defaultLayout
+    val activeLayout = mode.layoutFor(defaultLayout)
     val timeframe = mode.timeframeFor(request.activeTimeframe)
+    val panelTimeframes = when (activeLayout?.timeframesPerTrade) {
+        2 -> mode.dualTimeframes ?: if (batch) batchDualTimeframes else analysisDualTimeframes
+        4 -> mode.panelTimeframes ?: PrintTimeframePreset.EXECUTION.timeframes
+        else -> null
+    }
     val style = preferences.style
-    val usesSingleTimeframe = activeLayout == PrintLayout.FULL_PAGE || (activeLayout?.perPage ?: 0) > 1
 
     fun savePreferences(updated: TradePrintPreferences) {
         settingsRepository.saveTradePrintPreferences(updated)
@@ -149,18 +152,16 @@ private fun TradePrintPreview(
 
     LaunchedEffect(request) {
         if (activeLayout == null) {
-            val position = positions.first()
-            val canUseDual = usualPrintTimeframe(position) == ChartTimeframe.ONE_MIN && withContext(Dispatchers.IO) {
-                loadPrintPages(listOf(position), PrintLayout.DUAL_PORTRAIT, null, source).single().all { it.bars.isNotEmpty() }
+            defaultLayout = withContext(Dispatchers.IO) {
+                defaultAnalysisPrintLayout(positions.first(), source, mode.dualTimeframes)
             }
-            defaultLayout = if (canUseDual) PrintLayout.DUAL_PORTRAIT else PrintLayout.FULL_PAGE
         }
     }
 
-    val pages = key(positions, activeLayout, timeframe) {
+    val pages = key(positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
         produceState<List<List<PrintChart>>?>(null) {
             if (activeLayout != null) value = withContext(Dispatchers.IO) {
-                loadPrintPages(positions, activeLayout, timeframe, source)
+                loadPrintPages(positions, activeLayout, timeframe, source, panelTimeframes)
             }
         }.value
     }
@@ -250,18 +251,47 @@ private fun TradePrintPreview(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val editable = !busy && pending == null
-                        PrintChoice("Layout", activeLayout?.label ?: "Choosing layout…", layouts, { it.label }, editable && activeLayout != null) {
-                            saveMode(mode.copy(layout = it))
-                            pageIndex = 0
-                        }
-                        if (usesSingleTimeframe) {
-                            val choices = listOf<ChartTimeframe?>(null) + ChartTimeframe.entries
-                            PrintChoice("Timeframe", timeframe.printLabel(), choices, { it.printLabel() }, editable) {
-                                saveMode(mode.copy(timeframe = PrintTimeframePreference(it)))
+                        if (activeLayout != null) {
+                            val trades = activeLayout.perPage
+                            val count = activeLayout.timeframesPerTrade
+                            if (batch) {
+                                PrintChoice("Trades per page", trades.toString(), tradesPerPageOptions, Int::toString, editable) {
+                                    saveMode(mode.withTradeCount(it, count))
+                                    pageIndex = 0
+                                }
+                                PrintChoice("Timeframes per trade", count.toString(), timeframeCountOptions(trades), Int::toString, editable) {
+                                    saveMode(mode.withTradeCount(trades, it))
+                                }
+                            } else {
+                                PrintChoice("Layout", analysisLayoutLabel(count), timeframeCountOptions(1), ::analysisLayoutLabel, editable) {
+                                    saveMode(mode.withTradeCount(1, it))
+                                }
                             }
-                        }
-                        if (activeLayout == PrintLayout.DUAL_LANDSCAPE) {
-                            PrintToggle("Wider 10s chart", style.widerExecution, editable) { saveStyle(style.copy(widerExecution = it)) }
+                            PrintChoice(
+                                "Orientation", activeLayout.orientation.label, PrintOrientation.entries, { it.label }, editable,
+                            ) { saveMode(mode.copy(orientation = it)) }
+
+                            when (count) {
+                                4 -> FourTimeframeChoices(checkNotNull(panelTimeframes), editable) {
+                                    saveMode(mode.copy(panelTimeframes = it))
+                                }
+                                2 -> {
+                                    val labels = if (activeLayout.dualSideBySide) listOf("Left timeframe", "Right timeframe")
+                                    else listOf("Top timeframe", "Bottom timeframe")
+                                    PanelTimeframeChoices(labels, checkNotNull(panelTimeframes), editable) {
+                                        saveMode(mode.copy(dualTimeframes = it))
+                                    }
+                                }
+                                else -> {
+                                    val choices = listOf<ChartTimeframe?>(null) + ChartTimeframe.entries
+                                    PrintChoice("Timeframe", timeframe.printLabel(), choices, { it.printLabel() }, editable) {
+                                        saveMode(mode.copy(timeframe = PrintTimeframePreference(it)))
+                                    }
+                                }
+                            }
+                            if (trades == 1 && activeLayout.dualSideBySide) {
+                                PrintToggle("Wider right chart", style.widerRightChart, editable) { saveStyle(style.copy(widerRightChart = it)) }
+                            }
                         }
                         PrintChoice("Margins", "${style.marginMm} mm", printMarginOptions, { "$it mm" }, editable) {
                             saveStyle(style.copy(marginMm = it))
@@ -274,10 +304,11 @@ private fun TradePrintPreview(
 
                         val charts = pages?.getOrNull(visiblePage).orEmpty()
                         val missing = charts.filter { it.unavailable != null }
-                        if (!busy && pending == null && missing.any { it.timeframe == ChartTimeframe.TEN_SEC } &&
+                        if (activeLayout?.perPage == 1 && editable &&
+                            missing.any { it.timeframe == ChartTimeframe.TEN_SEC } &&
                             charts.any { it.timeframe == ChartTimeframe.ONE_MIN && it.bars.isNotEmpty() }
                         ) TextButton(onClick = {
-                            saveMode(PrintModePreferences(PrintLayout.FULL_PAGE, PrintTimeframePreference(ChartTimeframe.ONE_MIN)))
+                            saveMode(mode.withTradeCount(1, 1).copy(timeframe = PrintTimeframePreference(ChartTimeframe.ONE_MIN)))
                         }) { Text("Use full-page 1m") }
                         if (batch && positions.size > 1) {
                             missing.map { it.position }.distinct().forEach { position ->
@@ -312,7 +343,42 @@ private fun TradePrintPreview(
     }
 }
 
+private fun analysisLayoutLabel(timeframes: Int) = when (timeframes) {
+    2 -> "Dual timeframe"
+    4 -> "Four timeframes"
+    else -> "Full-page chart"
+}
+
 private fun ChartTimeframe?.printLabel() = this?.label ?: "Automatic"
+
+@Composable
+private fun FourTimeframeChoices(timeframes: List<ChartTimeframe>, enabled: Boolean, onChange: (List<ChartTimeframe>) -> Unit) {
+    val presets = PrintTimeframePreset.entries
+    val preset = presets.firstOrNull { it.timeframes == timeframes }
+    PrintChoice("Timeframe preset", preset?.label ?: "Custom", presets, { it.label }, enabled) { onChange(it.timeframes) }
+
+    PanelTimeframeChoices(listOf("Top left", "Top right", "Bottom left", "Bottom right"), timeframes, enabled, onChange)
+}
+
+@Composable
+private fun PanelTimeframeChoices(
+    labels: List<String>,
+    timeframes: List<ChartTimeframe>,
+    enabled: Boolean,
+    onChange: (List<ChartTimeframe>) -> Unit,
+) {
+    labels.withIndex().chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { (index, label) ->
+                Box(Modifier.weight(1f)) {
+                    PrintChoice(label, timeframes[index].label, ChartTimeframe.entries, { it.label }, enabled) { selected ->
+                        onChange(timeframes.toMutableList().apply { this[index] = selected })
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun <T> PrintChoice(label: String, selected: String, choices: List<T>, name: (T) -> String, enabled: Boolean, onSelect: (T) -> Unit) {

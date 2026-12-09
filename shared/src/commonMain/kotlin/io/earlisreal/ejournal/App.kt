@@ -186,6 +186,7 @@ fun App(
                 positions = nav.analysisPositions,
                 initialIndex = nav.analysisIndex,
                 marketDataRepository = marketDataRepository,
+                settingsRepository = settingsRepository,
                 positionNotes = positionNotes,
                 positionTags = positionTags,
                 tagRepository = tagRepository,

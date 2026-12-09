@@ -18,20 +18,24 @@ import io.earlisreal.ejournal.domain.model.Action
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.theme.AppTheme
-import io.earlisreal.ejournal.ui.viewmodel.AnalysisState
+import io.earlisreal.ejournal.ui.viewmodel.AnalysisPane
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
 /**
- * Maps [AnalysisState] onto the plain data the native [CandlestickCanvasChart] draws, and bridges the
+ * Maps an [AnalysisPane] onto the plain data the native [CandlestickCanvasChart] draws, and bridges the
  * app theme onto the chart's colours. This is the production entry point for the Analysis screen's
  * chart. The adapter supplies eJournal's chart appearance and review data to wickplot.
  */
 @Composable
-fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) {
-    val bars = state.chartData?.bars ?: emptyList()
-    val position = state.position
-    val tf = state.activeTimeframe
+fun CandlestickCanvasChart(
+    pane: AnalysisPane,
+    position: ClosedPosition?,
+    vwapEnabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val bars = pane.chartData?.bars ?: emptyList()
+    val tf = pane.timeframe
     val intraday = tf in INTRADAY
     val appearance = remember(tf) {
         ChartAppearance(
@@ -49,8 +53,8 @@ fun CandlestickCanvasChart(state: AnalysisState, modifier: Modifier = Modifier) 
 
     // Precompute the derived overlays once per data load, not per frame.
     val markers = remember(bars, position, tf) { if (position != null) markersFor(position, bars, tf) else emptyList() }
-    val overlays = remember(bars, state.vwapEnabled, state.chartData) {
-        val points = if (state.vwapEnabled) vwapFor(bars, state.chartData?.vwap ?: emptyList()) else emptyList()
+    val overlays = remember(bars, vwapEnabled, pane.chartData) {
+        val points = if (vwapEnabled && intraday) vwapFor(bars, pane.chartData?.vwap.orEmpty()) else emptyList()
         if (points.isEmpty()) emptyList() else listOf(LineOverlay(points = points, label = "VWAP"))
     }
     val initialWindow = remember(bars, position, tf) {
@@ -100,9 +104,13 @@ internal fun markersFor(position: ClosedPosition, bars: List<Bar>, timeframe: Ch
 /** Anchor each VWAP point to its bar by timestamp so the line tracks the candles. */
 private fun vwapFor(bars: List<Bar>, vwap: List<VwapPoint>): List<LinePoint> {
     if (bars.isEmpty() || vwap.isEmpty()) return emptyList()
+    val indices = buildMap {
+        bars.forEachIndexed { index, bar ->
+            if (bar.timestamp !in this) put(bar.timestamp, index)
+        }
+    }
     return vwap.mapNotNull { p ->
-        val idx = bars.indexOfFirst { it.timestamp == p.timestamp }
-        if (idx < 0) null else LinePoint(barIndex = idx, value = p.value)
+        indices[p.timestamp]?.let { LinePoint(barIndex = it, value = p.value) }
     }
 }
 

@@ -2,7 +2,6 @@ package io.earlisreal.ejournal.ui.screen
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,18 +25,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.earlisreal.ejournal.data.repository.MarketDataRepository
+import io.earlisreal.ejournal.data.repository.SettingsRepository
 import io.earlisreal.ejournal.data.repository.TagRepository
 import io.earlisreal.ejournal.domain.PositionNoteService
 import io.earlisreal.ejournal.domain.PositionTagService
@@ -67,15 +61,11 @@ import io.earlisreal.ejournal.domain.analytics.TradeType
 import io.earlisreal.ejournal.domain.analytics.classifyTradeType
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.model.ClosedPosition
-import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.domain.model.Tag
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.defaultTagColors
-import io.earlisreal.ejournal.ui.chart.canvas.CandlestickCanvasChart
-import io.earlisreal.ejournal.ui.components.AppTextButton
 import io.earlisreal.ejournal.ui.components.EmptyState
 import io.earlisreal.ejournal.ui.components.ColumnVerticalScrollbar
-import io.earlisreal.ejournal.ui.components.LoadingIndicator
 import io.earlisreal.ejournal.ui.components.PositionTransactionsTable
 import io.earlisreal.ejournal.ui.components.ShareQuantityText
 import io.earlisreal.ejournal.ui.components.TagChip
@@ -105,6 +95,7 @@ fun AnalysisScreen(
     positions: List<ClosedPosition>,
     initialIndex: Int,
     marketDataRepository: MarketDataRepository,
+    settingsRepository: SettingsRepository,
     positionNotes: PositionNoteService,
     positionTags: PositionTagService,
     tagRepository: TagRepository,
@@ -117,7 +108,7 @@ fun AnalysisScreen(
     onTagDeleted: (Long) -> Unit = {},
     onPrint: ((ClosedPosition, ChartTimeframe) -> Unit)? = null,
 ) {
-    val vm = viewModel { AnalysisViewModel(marketDataRepository) }
+    val vm = viewModel { AnalysisViewModel(marketDataRepository, settingsRepository) }
     val state by vm.state.collectAsState()
 
     LaunchedEffect(positions, initialIndex) { vm.init(positions, initialIndex, isDarkTheme) }
@@ -174,9 +165,9 @@ fun AnalysisScreen(
     }
 
     val position = state.position
+    val firstPane = state.panes.firstOrNull()
     val isDay = position?.let { classifyTradeType(it) == TradeType.DAY } ?: false
-    val showTenSec = position != null && isDay && position.market == Market.US_STOCKS
-    var chartResetVersion by remember { mutableStateOf(0) }
+    var focusCharts by remember { mutableStateOf(false) }
 
     var noteText by remember { mutableStateOf("") }
     var noteLoadedForId by remember { mutableStateOf<Long?>(null) }
@@ -224,7 +215,7 @@ fun AnalysisScreen(
             val latestNoteText = noteEditorState.text.toString()
             val textToSave =
                 if (noteDirty || noteEditorReadyForId == id) latestNoteText else noteText
-            if (textToSave != noteText && current != null && id != null && noteLoadedForId == id) {
+            if ((noteDirty || textToSave != noteText) && current != null && id != null && noteLoadedForId == id) {
                 positionNotes.setNote(current, textToSave)
                 noteText = textToSave
                 noteDirty = false
@@ -338,118 +329,26 @@ fun AnalysisScreen(
                     )
                 }
 
-                // ── Control bar ──────────────────────────────────────────────
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val timeframes = if (isDay)
-                        (if (showTenSec) listOf(ChartTimeframe.TEN_SEC) else emptyList()) +
-                            listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.DAILY, ChartTimeframe.WEEKLY)
-                    else
-                        listOf(ChartTimeframe.DAILY, ChartTimeframe.WEEKLY)
-
-                    timeframes.forEach { tf ->
-                        val isTenSec = tf == ChartTimeframe.TEN_SEC
-                        val isIntraday = isTenSec || tf in listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.FIFTEEN_MIN)
-                        val unavailable = (isTenSec && !state.hasTenSecData) || (!isTenSec && isIntraday && !state.has1MinData)
-                        val active = state.activeTimeframe == tf
-                        val timeframeLabel: @Composable () -> Unit = {
-                            Text(
-                                tf.label,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .background(
-                                        if (active) AppTheme.colors.accent else AppTheme.colors.surfaceElevated,
-                                        RoundedCornerShape(4.dp),
-                                    )
-                                    .clickable(enabled = !unavailable) { vm.selectTimeframe(tf) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = when {
-                                    unavailable -> AppTheme.colors.textMuted.copy(alpha = 0.4f)
-                                    active      -> AppTheme.colors.onAccent
-                                    else        -> AppTheme.colors.textMuted
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        if (unavailable && isTenSec) {
-                            TooltipBox(
-                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                                    TooltipAnchorPosition.Above,
-                                ),
-                                tooltip = { PlainTooltip { Text("10s unavailable — import the Position date from eTape") } },
-                                state = rememberTooltipState(),
-                            ) {
-                                timeframeLabel()
-                            }
-                        } else {
-                            timeframeLabel()
-                        }
-                    }
-
-                    Box(modifier = Modifier.weight(1f))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    ) {
-                        if (state.activeTimeframe in listOf(ChartTimeframe.TEN_SEC, ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN, ChartTimeframe.FIFTEEN_MIN)) {
-                            val vwapOn = state.vwapEnabled
-                            Text(
-                                "⬤ VWAP",
-                                modifier = Modifier
-                                    .border(1.dp, if (vwapOn) AppTheme.colors.accent else AppTheme.colors.border, RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (vwapOn) AppTheme.colors.accent.copy(alpha = 0.15f) else AppTheme.colors.surface,
-                                        RoundedCornerShape(12.dp),
-                                    )
-                                    .clickable { vm.toggleVwap() }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                color = if (vwapOn) AppTheme.colors.accent else AppTheme.colors.textMuted,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Text(
-                            "Reset",
-                            modifier = Modifier
-                                .border(1.dp, AppTheme.colors.border, RoundedCornerShape(12.dp))
-                                .background(AppTheme.colors.surface, RoundedCornerShape(12.dp))
-                                .clickable { chartResetVersion++ }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            color = AppTheme.colors.textMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (position != null && onPrint != null) {
-                            AppTextButton("Print chart…", { onPrint(position, state.activeTimeframe) })
-                        }
-                    }
-                }
-
-                // ── Chart area ───────────────────────────────────────────────
-                // Native Compose-Canvas chart. The loading indicator overlays it instead of
-                // replacing it, so switching timeframes/positions doesn't flash an empty box.
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.noDataForTimeframe) {
-                        EmptyState(
-                            title = "No market data",
-                            subtitle = "Go to Settings → Sync market data to fetch OHLCV bars for this trade.",
-                        )
-                    } else {
-                        key(chartResetVersion) {
-                            CandlestickCanvasChart(state = state, modifier = Modifier.fillMaxSize())
-                        }
-                        if (state.loading) LoadingIndicator()
-                    }
-                }
+                AnalysisChartToolbar(
+                    state = state,
+                    isDay = isDay,
+                    focused = focusCharts,
+                    onLayoutChange = vm::selectLayout,
+                    onFocusToggle = { navigateWithNote { focusCharts = !focusCharts } },
+                    onVwapToggle = vm::toggleVwap,
+                    onPrint = if (position != null && onPrint != null && firstPane != null && !firstPane.resolvingTimeframe) {
+                        { onPrint(position, firstPane.timeframe) }
+                    } else null,
+                )
+                AnalysisChartGrid(
+                    state = state,
+                    isDay = isDay,
+                    onTimeframeChange = vm::selectTimeframe,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
 
                 // ── Transactions table ───────────────────────────────────────
-                if (position != null && position.transactions.isNotEmpty()) {
+                if (!focusCharts && position != null && position.transactions.isNotEmpty()) {
                     PositionTransactionsTable(
                         position = position,
                         symbol = symbol,
@@ -463,7 +362,7 @@ fun AnalysisScreen(
                 // FlowRow so the stat cells wrap onto a second line when the window is
                 // narrow, instead of being squeezed to zero width (which forces the
                 // trailing values to wrap one character per line).
-                if (position != null) {
+                if (!focusCharts && position != null) {
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -490,32 +389,34 @@ fun AnalysisScreen(
                 }
             }
 
-            VerticalDivider(color = AppTheme.colors.border)
+            if (!focusCharts) {
+                VerticalDivider(color = AppTheme.colors.border)
 
-            Column(modifier = Modifier.width(280.dp).fillMaxHeight()) {
-                TradesNavList(
-                    positions = positions,
-                    currentIndex = state.currentIndex,
-                    onSelect = { navigateWithNote { vm.navigateTo(it) } },
-                    symbol = symbol,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                HorizontalDivider(color = AppTheme.colors.border)
-                if (positionId != null) {
-                    PositionNoteEditor(
-                        positionId = positionId,
-                        loadedForId = noteLoadedForId,
-                        value = noteText,
-                        dirty = noteDirty,
-                        textFieldState = noteEditorState,
-                        scrollState = noteScrollState,
-                        onReadyForId = { noteEditorReadyForId = it },
-                        onValueChange = ::scheduleNoteSave,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                Column(modifier = Modifier.width(280.dp).fillMaxHeight()) {
+                    TradesNavList(
+                        positions = positions,
+                        currentIndex = state.currentIndex,
+                        onSelect = { navigateWithNote { vm.navigateTo(it) } },
+                        symbol = symbol,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
+                    HorizontalDivider(color = AppTheme.colors.border)
+                    if (positionId != null) {
+                        PositionNoteEditor(
+                            positionId = positionId,
+                            loadedForId = noteLoadedForId,
+                            value = noteText,
+                            dirty = noteDirty,
+                            textFieldState = noteEditorState,
+                            scrollState = noteScrollState,
+                            onReadyForId = { noteEditorReadyForId = it },
+                            onValueChange = ::scheduleNoteSave,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                        )
+                    }
                 }
             }
         }

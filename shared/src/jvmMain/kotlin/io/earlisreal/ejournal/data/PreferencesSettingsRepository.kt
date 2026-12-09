@@ -63,6 +63,13 @@ class PreferencesSettingsRepository(
         prefs.put(KEY_TRADE_PRINT_PREFERENCES, json)
     }
 
+    override fun getAnalysisChartPreferences(day: Boolean): String? =
+        prefs.get(if (day) KEY_ANALYSIS_DAY else KEY_ANALYSIS_SWING, null)
+
+    override fun setAnalysisChartPreferences(day: Boolean, value: String) {
+        prefs.put(if (day) KEY_ANALYSIS_DAY else KEY_ANALYSIS_SWING, value)
+    }
+
     override fun getOnlineMarketDataEnabled(): Boolean = prefs.getBoolean(KEY_ONLINE_MARKET_DATA, false)
 
     override fun setOnlineMarketDataEnabled(enabled: Boolean) {
@@ -101,6 +108,8 @@ class PreferencesSettingsRepository(
         const val KEY_OLD_TAG_IDS = "filter_tag_ids"
         const val KEY_ETAPE_DB_PATH = "etape_db_path"
         const val KEY_TRADE_PRINT_PREFERENCES = "trade_print_preferences"
+        const val KEY_ANALYSIS_DAY = "analysis_day_charts"
+        const val KEY_ANALYSIS_SWING = "analysis_swing_charts"
         const val KEY_ONLINE_MARKET_DATA = "online_market_data_enabled"
         const val KEY_UPDATE_CHECKS = "automatic_update_checks"
         const val KEY_NETWORK_DISCLOSURE_VERSION = "network_disclosure_version"

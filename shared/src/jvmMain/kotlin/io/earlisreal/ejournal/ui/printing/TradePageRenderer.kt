@@ -66,7 +66,9 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
             }
             charts.zip(document.chartBounds()).forEach { (chart, bounds) ->
                 inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
-                    clipRect { drawPrintChart(chart, document.style, text, showTradeDetails = headers.isEmpty()) }
+                    clipRect {
+                        drawPrintChart(chart, document.style, text, headers.isEmpty(), document.overlapVolume)
+                    }
                 }
             }
         }
@@ -87,7 +89,13 @@ private fun DrawScope.drawTradeHeader(position: ClosedPosition, style: PrintStyl
 private fun printPnl(position: ClosedPosition, style: PrintStyle): String? =
     if (style.showPnl) "P&L ${signedMoney(position.profitLoss, position.market.symbol)}" else null
 
-private fun DrawScope.drawPrintChart(chart: PrintChart, style: PrintStyle, text: TextMeasurer, showTradeDetails: Boolean) {
+private fun DrawScope.drawPrintChart(
+    chart: PrintChart,
+    style: PrintStyle,
+    text: TextMeasurer,
+    showTradeDetails: Boolean,
+    overlapVolume: Boolean,
+) {
     val position = chart.position
     val title = if (showTradeDetails) {
         "${position.symbol} · ${chart.timeframe.label} · ${position.entryDatetime.date}"
@@ -117,6 +125,7 @@ private fun DrawScope.drawPrintChart(chart: PrintChart, style: PrintStyle, text:
             backgroundBands = if (style.grayscale) sessionBands.map { it.copy(color = Color.Black.copy(alpha = 0.045f)) } else sessionBands,
             appearance = ChartAppearance(
                 reservedVolumeFraction = 0.23f,
+                overlapVolume = overlapVolume,
                 compactCandles = true,
                 adaptiveTimeAxis = true,
                 timeAxisSeconds = chart.timeframe == ChartTimeframe.TEN_SEC,

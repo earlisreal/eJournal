@@ -38,6 +38,9 @@ interface SettingsRepository {
     fun getAnalysisChartPreferences(day: Boolean): String? = null
     fun setAnalysisChartPreferences(day: Boolean, value: String) = Unit
 
+    fun getOverlapVolume(): Boolean = false
+    fun setOverlapVolume(enabled: Boolean) = Unit
+
     /** Permits automatic Yahoo/Alpaca requests. Missing preferences are treated as disabled. */
     fun getOnlineMarketDataEnabled(): Boolean = false
     fun setOnlineMarketDataEnabled(enabled: Boolean) = Unit

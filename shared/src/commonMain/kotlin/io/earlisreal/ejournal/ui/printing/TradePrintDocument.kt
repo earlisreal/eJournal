@@ -108,6 +108,7 @@ internal data class TradePrintDocument(
     val pages: List<List<PrintChart>>,
     val style: PrintStyle,
     val margins: PrintMargins = PrintMargins(mmToPoints(style.marginMm)),
+    val overlapVolume: Boolean = false,
 ) {
     val printable get() = pages.any { page -> page.any { it.bars.isNotEmpty() } }
 

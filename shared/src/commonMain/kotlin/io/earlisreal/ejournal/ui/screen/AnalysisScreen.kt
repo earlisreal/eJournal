@@ -107,6 +107,7 @@ fun AnalysisScreen(
     onBack: (() -> Unit)? = null,
     onTagDeleted: (Long) -> Unit = {},
     onPrint: ((ClosedPosition, ChartTimeframe) -> Unit)? = null,
+    overlapVolume: Boolean = false,
 ) {
     val vm = viewModel { AnalysisViewModel(marketDataRepository, settingsRepository) }
     val state by vm.state.collectAsState()
@@ -341,6 +342,7 @@ fun AnalysisScreen(
                     } else null,
                 )
                 AnalysisChartGrid(
+                    overlapVolume = overlapVolume,
                     state = state,
                     isDay = isDay,
                     onTimeframeChange = vm::selectTimeframe,

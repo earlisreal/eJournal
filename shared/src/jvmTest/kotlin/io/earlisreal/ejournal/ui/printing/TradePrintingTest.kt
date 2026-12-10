@@ -333,6 +333,21 @@ class TradePrintingTest {
         }
     }
 
+    @Test fun volumeOverlapChangesCompactGrayscaleCharts() = runBlocking {
+        val layout = PrintLayout(4, 1)
+        val positions = listOf(fixture(), fixture("SHORT", TradeDirection.SHORT), fixture("THREE"), fixture("FOUR"))
+        val source = PositionChartData(ChartRepository(dropSecond = false), cacheReads = true)
+        val pages = loadPrintPages(positions, layout, null, source)
+        val document = TradePrintDocument(layout, pages, PrintStyle(grayscale = true))
+        val separate = renderTradePage(document, 0, 72)
+        val overlap = renderTradePage(document.copy(overlapVolume = true), 0, 72)
+        assertEquals(separate.width, overlap.width)
+        assertEquals(separate.height, overlap.height)
+        val pixels = overlap.getRGB(0, 0, overlap.width, overlap.height, null, 0, overlap.width)
+        assertFalse(pixels.contentEquals(separate.getRGB(0, 0, separate.width, separate.height, null, 0, separate.width)))
+        assertTrue(pixels.all { it.and(255) == it.shr(8).and(255) && it.and(255) == it.shr(16).and(255) })
+    }
+
     @Test fun rendererHasPhysicalMarginsAndTwoIndependentVisibilityControls() = runBlocking<Unit> {
         val positions = listOf(fixture(), fixture("SHORT", TradeDirection.SHORT), fixture("GAP"), fixture("FOUR"))
         val source = PositionChartData(ChartRepository(dropSecond = false), cacheReads = true)

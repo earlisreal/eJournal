@@ -118,6 +118,7 @@ internal fun AnalysisChartGrid(
     state: AnalysisState,
     isDay: Boolean,
     onTimeframeChange: (ChartTimeframe?, Int) -> Unit,
+    overlapVolume: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val cells = state.layout.cells
@@ -127,7 +128,7 @@ internal fun AnalysisChartGrid(
         content = {
             state.panes.forEachIndexed { index, pane ->
                 key(index) {
-                    ChartPane(state, pane, index, isDay) { onTimeframeChange(it, index) }
+                    ChartPane(state, pane, index, isDay, overlapVolume) { onTimeframeChange(it, index) }
                 }
             }
         },
@@ -156,6 +157,7 @@ private fun ChartPane(
     pane: AnalysisPane,
     index: Int,
     isDay: Boolean,
+    overlapVolume: Boolean,
     onTimeframeChange: (ChartTimeframe?) -> Unit,
 ) {
     var resetVersion by remember { mutableIntStateOf(0) }
@@ -208,7 +210,9 @@ private fun ChartPane(
                     )
                 }
                 else -> key(state.positionVersion, pane.timeframe, resetVersion) {
-                    CandlestickCanvasChart(pane, state.position, state.vwapEnabled, Modifier.fillMaxSize())
+                    CandlestickCanvasChart(
+                        pane, state.position, state.vwapEnabled, overlapVolume, Modifier.fillMaxSize(),
+                    )
                 }
             }
         }

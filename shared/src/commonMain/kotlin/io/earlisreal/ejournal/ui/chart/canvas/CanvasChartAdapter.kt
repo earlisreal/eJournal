@@ -32,14 +32,16 @@ fun CandlestickCanvasChart(
     pane: AnalysisPane,
     position: ClosedPosition?,
     vwapEnabled: Boolean,
+    overlapVolume: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val bars = pane.chartData?.bars ?: emptyList()
     val tf = pane.timeframe
     val intraday = tf in INTRADAY
-    val appearance = remember(tf) {
+    val appearance = remember(tf, overlapVolume) {
         ChartAppearance(
             reservedVolumeFraction = 0.25f,
+            overlapVolume = overlapVolume,
             compactCandles = true,
             adaptiveTimeAxis = true,
             timeAxisSeconds = tf == ChartTimeframe.TEN_SEC,

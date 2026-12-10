@@ -82,6 +82,7 @@ fun App(
     var disclosureUpdateChecksEnabled by remember { mutableStateOf(settingsRepository.getAutomaticUpdateChecksEnabled()) }
     var importRevision by remember { mutableStateOf(0) }
     var startupChangedPortfolioIds by remember { mutableStateOf(emptySet<Long>()) }
+    var overlapVolume by remember(settingsRepository) { mutableStateOf(settingsRepository.getOverlapVolume()) }
     var tradePrint by remember { mutableStateOf<TradePrintRequest?>(null) }
 
     val systemDark = isSystemInDarkTheme()
@@ -193,6 +194,7 @@ fun App(
                 portfolioId = nav.analysisPortfolioId,
                 portfolioName = nav.analysisPortfolioName,
                 isDarkTheme = isDarkTheme,
+                overlapVolume = overlapVolume,
                 // The analysis snapshot owns its portfolio context; the top-bar portfolio may
                 // change while analysis remains open.
                 symbol = nav.analysisPositions.firstOrNull()?.market?.symbol
@@ -205,6 +207,11 @@ fun App(
             Destination.SETTINGS -> SettingsScreen(
                 themeMode = nav.themeMode,
                 onThemeChange = nav.onThemeChange,
+                overlapVolume = overlapVolume,
+                onOverlapVolumeChange = {
+                    settingsRepository.setOverlapVolume(it)
+                    overlapVolume = it
+                },
                 credentialsRepository = credentialsRepository,
                 alpacaProvider = alpacaProvider,
                 marketDataService = marketDataService,
@@ -212,6 +219,8 @@ fun App(
                 updateManager = updateManager,
             )
         }
-        tradePrint?.let { TradePrintDialog(it, marketDataRepository, settingsRepository) { tradePrint = null } }
+        tradePrint?.let {
+            TradePrintDialog(it, marketDataRepository, settingsRepository, overlapVolume) { tradePrint = null }
+        }
     }
 }

@@ -28,6 +28,16 @@ class PreferencesSettingsRepositoryTest {
     }
 
     @Test
+    fun overlapVolumeDefaultsToOffAndPersistsWhenChanged() {
+        val settings = PreferencesSettingsRepository(node)
+        assertEquals(false, settings.getOverlapVolume())
+        settings.setOverlapVolume(true)
+        assertEquals(true, PreferencesSettingsRepository(node).getOverlapVolume())
+        settings.setOverlapVolume(false)
+        assertEquals(false, PreferencesSettingsRepository(node).getOverlapVolume())
+    }
+
+    @Test
     fun defaultsToSystemWhenUnset() {
         val repo = PreferencesSettingsRepository(node)
         assertEquals(ThemeMode.SYSTEM, repo.getThemeMode())

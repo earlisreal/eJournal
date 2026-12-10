@@ -42,6 +42,7 @@ internal fun TradePrintDialog(
     request: TradePrintRequest,
     repository: MarketDataRepository,
     settingsRepository: SettingsRepository,
+    overlapVolume: Boolean,
     onClose: () -> Unit,
 ) {
     var positions by remember(request) { mutableStateOf(request.positions) }
@@ -54,7 +55,7 @@ internal fun TradePrintDialog(
     } else if (positions.isNotEmpty()) {
         TradePrintPreview(
             positions, { position -> positions = positions.filter { it != position } },
-            request, repository, settingsRepository, onClose,
+            request, repository, settingsRepository, overlapVolume, onClose,
         )
     }
 }
@@ -113,6 +114,7 @@ private fun TradePrintPreview(
     request: TradePrintRequest,
     repository: MarketDataRepository,
     settingsRepository: SettingsRepository,
+    overlapVolume: Boolean,
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -165,9 +167,11 @@ private fun TradePrintPreview(
             }
         }.value
     }
-    val document = remember(activeLayout, pages, style, pending) {
+    val document = remember(activeLayout, pages, style, pending, overlapVolume) {
         if (activeLayout == null || pages.isNullOrEmpty()) null
-        else TradePrintDocument(activeLayout, pages, style, pending?.margins ?: PrintMargins(mmToPoints(style.marginMm)))
+        else TradePrintDocument(
+            activeLayout, pages, style, pending?.margins ?: PrintMargins(mmToPoints(style.marginMm)), overlapVolume,
+        )
     }
     LaunchedEffect(document) { savedPdf = false }
     val pageCount = pages?.size ?: 0

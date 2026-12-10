@@ -28,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
@@ -64,6 +66,8 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     themeMode: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
+    overlapVolume: Boolean,
+    onOverlapVolumeChange: (Boolean) -> Unit,
     credentialsRepository: CredentialsRepository,
     alpacaProvider: AlpacaProvider,
     marketDataService: MarketDataService,
@@ -89,6 +93,14 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                     Text("Theme", color = AppTheme.colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
                     ThemeModeToggle(themeMode, onThemeChange)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    Text("Overlap volume", color = AppTheme.colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = overlapVolume,
+                        onCheckedChange = onOverlapVolumeChange,
+                        modifier = Modifier.semantics { contentDescription = "Overlap volume" },
+                    )
                 }
             }
 

@@ -14,6 +14,7 @@ import javax.print.attribute.standard.DialogTypeSelection
 import javax.print.attribute.standard.MediaPrintableArea
 import javax.print.attribute.standard.MediaSizeName
 import javax.print.attribute.standard.OrientationRequested
+import javax.print.attribute.standard.PageRanges
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -32,7 +33,7 @@ internal actual suspend fun chooseTradePrinter(document: TradePrintDocument): Pr
     }
     val requested = a4Format(layout.landscape)
     job.setPageable(Book().apply {
-        append(Printable { _, _, _ -> Printable.NO_SUCH_PAGE }, requested, document.pages.size)
+        append(Printable { _, _, _ -> Printable.NO_SUCH_PAGE }, requested, document.pageCount)
     })
     if (!job.printDialog(attributes)) return@withContext null
     val chosen = job.getPageFormat(attributes)
@@ -53,10 +54,10 @@ internal actual suspend fun chooseTradePrinter(document: TradePrintDocument): Pr
     if (layout.width - margins.left - margins.right < layout.width * 0.55f ||
         layout.height - margins.top - margins.bottom < layout.height * 0.55f
     ) throw PrinterException("The printer's printable area is too small for this layout.")
-    PreparedTradePrint(margins) { printableDocument ->
+    PreparedTradePrint(margins, attributes.containsKey(PageRanges::class.java)) { printableDocument ->
         withContext(Dispatchers.IO) {
             job.setPageable(Book().apply {
-                append(TradePrintable(printableDocument), validated, printableDocument.pages.size)
+                append(TradePrintable(printableDocument), validated, printableDocument.pageCount)
             })
             job.print(attributes)
         }
@@ -92,7 +93,7 @@ internal class TradePrintable(private val document: TradePrintDocument) : Printa
 
     @Synchronized
     override fun print(graphics: java.awt.Graphics, format: PageFormat, pageIndex: Int): Int {
-        if (pageIndex !in document.pages.indices) return Printable.NO_SUCH_PAGE
+        if (pageIndex !in 0 until document.pageCount) return Printable.NO_SUCH_PAGE
         val layout = document.layout
         if (!format.matches(layout)) throw PrinterException("The printer changed the A4 paper size or orientation.")
         val margins = document.margins
@@ -105,7 +106,10 @@ internal class TradePrintable(private val document: TradePrintDocument) : Printa
         val bottom = minOf(format.height - margins.bottom, format.imageableY + format.imageableHeight)
         val width = right - left
         val height = bottom - top
-        val fit = minOf(1.0, width / contentWidth, height / contentHeight)
+        if (document.groupedPages != null && (width < contentWidth - MARGIN_TOLERANCE || height < contentHeight - MARGIN_TOLERANCE)) {
+            throw PrinterException("The printer reported a smaller printable area. Increase the margins in Print preview and try again.")
+        }
+        val fit = if (document.groupedPages != null) 1.0 else minOf(1.0, width / contentWidth, height / contentHeight)
         if (!fit.isFinite() || fit <= 0.0) throw PrinterException("The printer reported no usable area for this A4 layout.")
 
         if (pageIndex != cachedIndex) {

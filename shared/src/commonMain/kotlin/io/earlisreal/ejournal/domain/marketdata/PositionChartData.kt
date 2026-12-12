@@ -14,7 +14,6 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlin.coroutines.coroutineContext
-import kotlin.time.Duration.Companion.seconds
 
 internal class PositionChartData(
     private val repository: MarketDataRepository,
@@ -56,11 +55,7 @@ internal class PositionChartData(
         if (position.market != Market.US_STOCKS || classifyTradeType(position) != TradeType.DAY) return emptyList()
         val bars = bars(position, ChartTimeframe.TEN_SEC)
         val times = position.transactions.map { it.datetime }.ifEmpty { listOf(position.entryDatetime, position.exitDatetime) }
-        val covered = times.all { time ->
-            val index = bars.binarySearchBy(time) { it.timestamp }.let { if (it >= 0) it else -it - 2 }
-            val start = bars.getOrNull(index)?.timestamp?.toInstant(TimeZone.UTC)
-            start != null && time.toInstant(TimeZone.UTC) < start + 10.seconds
-        }
+        val covered = times.all { containingCandle(bars, it, ChartTimeframe.TEN_SEC) != null }
         return if (covered) bars else emptyList()
     }
 
@@ -76,4 +71,12 @@ internal class PositionChartData(
         val ALL_HISTORY = LocalDateTime(LocalDate(1900, 1, 1), LocalTime(0, 0)) to
             LocalDateTime(LocalDate(2100, 1, 1), LocalTime(0, 0))
     }
+}
+
+/** Matches a local timestamp to a candle in a series ordered by timestamp. */
+internal fun containingCandle(bars: List<Bar>, time: LocalDateTime, timeframe: ChartTimeframe): Int? {
+    val match = bars.binarySearchBy(time) { it.timestamp }
+    val index = if (match >= 0) match else -match - 2
+    val start = bars.getOrNull(index)?.timestamp ?: return null
+    return index.takeIf { time.toInstant(TimeZone.UTC) < start.toInstant(TimeZone.UTC) + timeframe.barDuration }
 }

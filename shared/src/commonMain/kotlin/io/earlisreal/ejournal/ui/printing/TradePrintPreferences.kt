@@ -15,6 +15,12 @@ import kotlinx.serialization.json.encodeToJsonElement
 internal val printMarginOptions = listOf(5, 10, 15)
 
 @Serializable
+internal enum class BatchPrintLayout(val label: String) {
+    PER_TRADE("Per trade"),
+    BY_SYMBOL_AND_DAY("By symbol and day"),
+}
+
+@Serializable
 internal data class TradePrintPreferences(
     val analysis: PrintModePreferences = PrintModePreferences(),
     val selectedTrades: PrintModePreferences = PrintModePreferences(),
@@ -34,6 +40,8 @@ internal data class PrintModePreferences(
     val timeframe: PrintTimeframePreference? = null,
     val dualTimeframes: List<ChartTimeframe>? = null,
     val panelTimeframes: List<ChartTimeframe>? = null,
+    val batchLayout: BatchPrintLayout = BatchPrintLayout.PER_TRADE,
+    val groupedTimeframe: ChartTimeframe = ChartTimeframe.ONE_MIN,
 ) {
     fun layoutFor(defaultLayout: PrintLayout?): PrintLayout? {
         val trades = tradesPerPage ?: defaultLayout?.perPage ?: return null
@@ -51,6 +59,7 @@ internal data class PrintModePreferences(
             timeframesPerTrade = timeframesPerTrade?.takeIf { it in timeframeCountOptions(trades ?: if (batch) DEFAULT_BATCH_TRADES_PER_PAGE else 1) },
             dualTimeframes = dualTimeframes?.takeIf { it.size == 2 },
             panelTimeframes = panelTimeframes?.takeIf { it.size == 4 },
+            groupedTimeframe = groupedTimeframe.takeIf { it in groupedTimeframes } ?: ChartTimeframe.ONE_MIN,
         )
     }
 

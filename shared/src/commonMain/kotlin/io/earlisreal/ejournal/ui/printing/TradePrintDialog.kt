@@ -24,6 +24,7 @@ import io.earlisreal.ejournal.domain.analytics.verifiedEntryTime
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.PositionChartData
 import io.earlisreal.ejournal.domain.model.ClosedPosition
+import io.earlisreal.ejournal.domain.model.Market
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -106,6 +107,7 @@ private fun TradePrintSelection(
 }
 
 private data class PreviewPage(val image: ImageBitmap? = null, val failed: Boolean = false)
+private data class GroupedPreview(val document: TradePrintDocument? = null, val error: String? = null)
 
 @Composable
 private fun TradePrintPreview(
@@ -130,6 +132,14 @@ private fun TradePrintPreview(
     var error by remember { mutableStateOf<String?>(null) }
     var savedPdf by remember { mutableStateOf(false) }
     val mode = preferences.mode(batch)
+    val grouped = batch && mode.batchLayout == BatchPrintLayout.BY_SYMBOL_AND_DAY
+    val groupedOrientation = mode.orientation ?: PrintOrientation.LANDSCAPE
+    val detailOptions = groupedTimeframes.filter {
+        it != ChartTimeframe.TEN_SEC || positions.any { position ->
+            position.market == Market.US_STOCKS && position.canGroupForPrinting()
+        }
+    }
+    val detailTimeframe = mode.groupedTimeframe.takeIf { it in detailOptions } ?: ChartTimeframe.ONE_MIN
     val activeLayout = mode.layoutFor(defaultLayout)
     val timeframe = mode.timeframeFor(request.activeTimeframe)
     val panelTimeframes = when (activeLayout?.timeframesPerTrade) {
@@ -160,21 +170,40 @@ private fun TradePrintPreview(
         }
     }
 
-    val pages = key(positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
+    val pages = key(grouped, positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
         produceState<List<List<PrintChart>>?>(null) {
-            if (activeLayout != null) value = withContext(Dispatchers.IO) {
+            if (!grouped && activeLayout != null) value = withContext(Dispatchers.IO) {
                 loadPrintPages(positions, activeLayout, timeframe, source, panelTimeframes)
             }
         }.value
     }
-    val document = remember(activeLayout, pages, style, pending, overlapVolume) {
+    val items = key(grouped, positions, detailTimeframe) {
+        produceState<List<GroupedPrintItem>?>(null) {
+            if (grouped) value = withContext(Dispatchers.IO) {
+                loadGroupedPrintItems(positions, detailTimeframe, source)
+            }
+        }.value
+    }
+    val margins = pending?.margins ?: PrintMargins(mmToPoints(style.marginMm))
+    val groupedPreview = key(items, groupedOrientation, style, margins, overlapVolume) {
+        produceState(GroupedPreview()) {
+            if (items != null) value = try {
+                GroupedPreview(layoutGroupedPrintDocument(items, groupedOrientation, style, margins, overlapVolume))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                GroupedPreview(error = e.message ?: "Could not lay out the grouped charts.")
+            }
+        }.value
+    }
+    val document = if (grouped) groupedPreview.document else remember(activeLayout, pages, style, margins, overlapVolume) {
         if (activeLayout == null || pages.isNullOrEmpty()) null
         else TradePrintDocument(
-            activeLayout, pages, style, pending?.margins ?: PrintMargins(mmToPoints(style.marginMm)), overlapVolume,
+            activeLayout, pages, style, margins, overlapVolume,
         )
     }
     LaunchedEffect(document) { savedPdf = false }
-    val pageCount = pages?.size ?: 0
+    val pageCount = document?.pageCount ?: 0
     val visiblePage = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     val page = key(document, visiblePage) {
         produceState(PreviewPage()) {
@@ -195,8 +224,9 @@ private fun TradePrintPreview(
         savedPdf = false
         scope.launch {
             try {
-                val printer = pending ?: chooseTradePrinter(snapshot) ?: return@launch
-                if (pending == null && printer.margins != snapshot.margins) {
+                val prepared = pending?.takeUnless { grouped && it.hasPageRange }
+                val printer = prepared ?: chooseTradePrinter(snapshot) ?: return@launch
+                if (printer.margins != snapshot.margins) {
                     pending = printer
                 } else {
                     printer.submit(snapshot)
@@ -236,7 +266,8 @@ private fun TradePrintPreview(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Print preview", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    if (activeLayout != null) Text(if (activeLayout.landscape) "A4 landscape" else "A4 portrait")
+                    val orientation = if (grouped) groupedOrientation else activeLayout?.orientation
+                    if (orientation != null) Text("A4 ${orientation.label.lowercase()}")
                 }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
@@ -247,6 +278,7 @@ private fun TradePrintPreview(
                         when {
                             image != null -> Image(image, "Page ${visiblePage + 1} of $pageCount", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                             page.failed -> Text("Could not render the print preview.")
+                            groupedPreview.error != null -> Text(groupedPreview.error, color = MaterialTheme.colorScheme.error)
                             else -> CircularProgressIndicator()
                         }
                     }
@@ -255,7 +287,20 @@ private fun TradePrintPreview(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val editable = !busy && pending == null
-                        if (activeLayout != null) {
+                        if (batch) {
+                            PrintChoice("Layout", mode.batchLayout.label, BatchPrintLayout.entries, { it.label }, editable) {
+                                saveMode(mode.copy(batchLayout = it))
+                                pageIndex = 0
+                            }
+                        }
+                        if (grouped) {
+                            PrintChoice("Orientation", groupedOrientation.label, PrintOrientation.entries, { it.label }, editable) {
+                                saveMode(mode.copy(orientation = it))
+                            }
+                            PrintChoice("Timeframe", detailTimeframe.label, detailOptions, { it.label }, editable) {
+                                saveMode(mode.copy(groupedTimeframe = it))
+                            }
+                        } else if (activeLayout != null) {
                             val trades = activeLayout.perPage
                             val count = activeLayout.timeframesPerTrade
                             if (batch) {

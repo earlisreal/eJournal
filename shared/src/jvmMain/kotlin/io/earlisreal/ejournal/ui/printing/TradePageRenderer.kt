@@ -17,7 +17,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
@@ -48,12 +47,26 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
     val scale = dpi / 72f
     val layoutDirection = LayoutDirection.Ltr
     // Keep all chart geometry in points for both output resolutions.
-    val density = Density(0.8f)
+    val density = printDensity
     val text = TextMeasurer(createFontFamilyResolver(), density, layoutDirection)
     return Surface.makeRasterN32Premul(ceil(logicalSize.width * scale).toInt(), ceil(logicalSize.height * scale).toInt()).use { surface ->
         surface.canvas.clear(org.jetbrains.skia.Color.WHITE)
         surface.canvas.scale(scale, scale)
         CanvasDrawScope().draw(density, layoutDirection, surface.canvas.asComposeCanvas(), logicalSize) {
+            val grouped = document.groupedPages
+            if (grouped != null) {
+                for (block in grouped[page]) {
+                    val bounds = block.bounds
+                    inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
+                        clipRect {
+                            val individual = block.individual
+                            if (individual != null) drawPrintChart(individual, document.style, text, true, document.overlapVolume)
+                            else drawGroupedBlock(block, document.style, text, document.overlapVolume)
+                        }
+                    }
+                }
+                return@draw
+            }
             val charts = document.pages[page]
             val headers = document.headerBounds()
             if (headers.isNotEmpty()) {
@@ -150,7 +163,7 @@ private fun DrawScope.printText(text: TextMeasurer, value: String, y: Float, bol
     return result.size.height.toFloat()
 }
 
-private fun printColors(grayscale: Boolean, direction: TradeDirection) = ChartColors(
+internal fun printColors(grayscale: Boolean, direction: TradeDirection) = ChartColors(
     background = Color.White,
     grid = Color(0xFFECECEC),
     up = if (grayscale) Color(0xFF999999) else Color(0xFF089981),

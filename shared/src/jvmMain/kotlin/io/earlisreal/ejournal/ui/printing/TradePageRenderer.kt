@@ -112,7 +112,9 @@ private fun DrawScope.drawPrintChart(
     }
     val colors = printColors(style.grayscale, position.direction)
     val markers = if (style.showMarkers) markersFor(position, chart.bars, chart.timeframe) else emptyList()
-    val sessionBands = sessionBackgroundBands(chart.bars, position.market, chart.intraday, Color.White)
+    val sessionBands = if (style.highlightExtendedHours) {
+        sessionBackgroundBands(chart.bars, position.market, chart.intraday, Color.White)
+    } else emptyList()
     inset(0f, chartTop, 0f, 0f) {
         drawCandlestickChart(
             bars = chart.bars,

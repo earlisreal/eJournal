@@ -303,6 +303,9 @@ private fun TradePrintPreview(
                         PrintChoice("Chart theme", if (style.grayscale) "Grayscale" else "Light", listOf(false, true), { if (it) "Grayscale" else "Light" }, editable) {
                             saveStyle(style.copy(grayscale = it))
                         }
+                        PrintToggle("Highlight extended hours", style.highlightExtendedHours, editable) {
+                            saveStyle(style.copy(highlightExtendedHours = it))
+                        }
                         PrintToggle("Show P&L", style.showPnl, editable) { saveStyle(style.copy(showPnl = it)) }
                         PrintToggle("Show entry/exit markers", style.showMarkers, editable) { saveStyle(style.copy(showMarkers = it)) }
 

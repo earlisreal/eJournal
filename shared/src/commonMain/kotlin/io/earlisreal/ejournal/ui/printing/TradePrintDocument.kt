@@ -91,6 +91,7 @@ internal data class PrintStyle(
     val showMarkers: Boolean = true,
     @SerialName("widerExecution")
     val widerRightChart: Boolean = false,
+    val highlightExtendedHours: Boolean = true,
 )
 
 internal data class PrintChart(

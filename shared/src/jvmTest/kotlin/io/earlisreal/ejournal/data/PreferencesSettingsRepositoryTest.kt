@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PreferencesSettingsRepositoryTest {
 
@@ -96,7 +97,14 @@ class PreferencesSettingsRepositoryTest {
     @Test
     fun printPreferencesRestoreBothModesAndSharedOptions() {
         val repo = PreferencesSettingsRepository(node)
-        val style = PrintStyle(marginMm = 15, grayscale = true, showPnl = true, showMarkers = false, widerRightChart = true)
+        val style = PrintStyle(
+            marginMm = 15,
+            grayscale = true,
+            showPnl = true,
+            showMarkers = false,
+            widerRightChart = true,
+            highlightExtendedHours = false,
+        )
         val panels = listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
         val dual = listOf(ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN)
         val analysis = PrintModePreferences(1, 1, PrintOrientation.PORTRAIT, PrintTimeframePreference(), dualTimeframes = dual)
@@ -175,6 +183,7 @@ class PreferencesSettingsRepositoryTest {
         assertEquals(listOf(ChartTimeframe.WEEKLY, ChartTimeframe.DAILY, ChartTimeframe.FIFTEEN_MIN, ChartTimeframe.ONE_MIN), restored.analysis.panelTimeframes)
         assertEquals(restored.analysis.panelTimeframes, restored.selectedTrades.panelTimeframes)
         assertEquals(PrintStyle(showPnl = true, widerRightChart = true), restored.style)
+        assertTrue(restored.style.highlightExtendedHours)
         assertNull(restored.analysis.dualTimeframes)
     }
 

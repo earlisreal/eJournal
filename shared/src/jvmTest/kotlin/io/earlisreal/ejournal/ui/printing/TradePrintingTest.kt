@@ -333,6 +333,23 @@ class TradePrintingTest {
         }
     }
 
+    @Test fun extendedHoursHighlightsCanBeTurnedOffInBothPrintThemes() = runBlocking {
+        val layout = PrintLayout(1, 1)
+        val source = PositionChartData(ChartRepository())
+        val pages = loadPrintPages(listOf(fixture()), layout, ChartTimeframe.ONE_MIN, source)
+        for (grayscale in listOf(false, true)) {
+            val document = TradePrintDocument(layout, pages, PrintStyle(grayscale = grayscale))
+            val highlighted = renderTradePage(document, 0, 72)
+            val plain = renderTradePage(document.copy(style = document.style.copy(highlightExtendedHours = false)), 0, 72)
+            val highlightedPixels = highlighted.getRGB(0, 0, highlighted.width, highlighted.height, null, 0, highlighted.width)
+            val plainPixels = plain.getRGB(0, 0, plain.width, plain.height, null, 0, plain.width)
+            val white = java.awt.Color.WHITE.rgb
+            assertTrue(plainPixels.indices.any { pixel ->
+                plainPixels[pixel] == white && highlightedPixels[pixel] != white
+            })
+        }
+    }
+
     @Test fun volumeOverlapChangesCompactGrayscaleCharts() = runBlocking {
         val layout = PrintLayout(4, 1)
         val positions = listOf(fixture(), fixture("SHORT", TradeDirection.SHORT), fixture("THREE"), fixture("FOUR"))

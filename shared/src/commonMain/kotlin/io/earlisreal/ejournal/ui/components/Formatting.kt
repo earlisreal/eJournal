@@ -4,6 +4,7 @@ import io.earlisreal.ejournal.domain.DecimalShares
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toInstant
 import kotlin.math.abs
 
@@ -19,10 +20,10 @@ private val MONTHS_SHORT = listOf(
 
 fun monthName(month: Int): String = MONTHS[month - 1]
 
-fun longDate(date: LocalDate): String = "${monthName(date.monthNumber)} ${date.dayOfMonth}, ${date.year}"
+fun longDate(date: LocalDate): String = "${monthName(date.month.number)} ${date.day}, ${date.year}"
 
 /** Compact date label, e.g. "Jun 18". */
-fun shortDate(date: LocalDate): String = "${MONTHS_SHORT[date.monthNumber - 1]} ${date.dayOfMonth}"
+fun shortDate(date: LocalDate): String = "${MONTHS_SHORT[date.month.number - 1]} ${date.day}"
 
 /**
  * Adaptive duration label from a second count: "2d 4h", "3h 12m 5s", "12m 30s", or "45s".

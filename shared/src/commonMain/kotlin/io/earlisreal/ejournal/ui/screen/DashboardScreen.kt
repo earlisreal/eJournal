@@ -82,7 +82,7 @@ fun DashboardScreen(
             )
             else -> DashboardContent(
                 state = state,
-                symbol = filter.portfolio?.market?.symbol ?: "$",
+                symbol = filter.portfolio.market.symbol,
                 onAnalyze = onAnalyze,
                 onViewAllTrades = onViewAllTrades,
                 onOpenReports = onOpenReports,

@@ -56,14 +56,15 @@ import kotlin.time.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.todayIn
 import kotlinx.datetime.plus
 
 private fun weekRange(start: LocalDate): String {
     val end = start.plus(6, DateTimeUnit.DAY)
     return when {
-        start.year == end.year && start.monthNumber == end.monthNumber ->
-            "${shortDate(start)}–${end.dayOfMonth}, ${end.year}"
+        start.year == end.year && start.month == end.month ->
+            "${shortDate(start)}–${end.day}, ${end.year}"
         start.year == end.year ->
             "${shortDate(start)}–${shortDate(end)}, ${end.year}"
         else ->
@@ -78,7 +79,7 @@ fun CalendarScreen(
     onAnalyze: (ClosedPosition, List<ClosedPosition>) -> Unit,
 ) {
     val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
-    val vm = viewModel { CalendarViewModel(positionTags, today.year, today.monthNumber) }
+    val vm = viewModel { CalendarViewModel(positionTags, today.year, today.month.number) }
     val state by vm.state.collectAsState()
 
     LaunchedEffect(filter.portfolio, filter.segment, filter.selectedTagIds, filter.tagMatch, filter.entryTime) {

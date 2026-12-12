@@ -45,7 +45,7 @@ suspend fun generateCsv(alpaca: AlpacaProvider, args: Array<String>) {
     val outPath = argValue(args, "--output", "demo/demo-trades.csv")
 
     val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
-    val start = today.minus(DatePeriod(months = months)).let { LocalDate(it.year, it.monthNumber, 1) }
+    val start = today.minus(DatePeriod(months = months)).let { LocalDate(it.year, it.month, 1) }
     val end = today.minus(DatePeriod(days = 1))
 
     // Fetch real daily bars from Alpaca for every symbol

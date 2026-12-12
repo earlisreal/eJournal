@@ -112,6 +112,7 @@ dependencies {
     implementation(projects.shared)
 
     implementation(compose.desktop.currentOs)
+    implementation(libs.compose.components.resources)
     implementation(libs.kotlinx.coroutinesSwing)
 
     implementation(libs.compose.uiToolingPreview)
@@ -170,8 +171,8 @@ compose.desktop {
             description = "Trading journal — import broker CSVs, track closed positions and analytics."
             vendor = "earlisreal"
 
-            // App icons live in desktopApp/icons/ (generated from icons/icon-master.png — the 1024²
-            // eJ monogram). Each platform takes its own container format.
+            // macOS and Windows use platform-specific icons generated from icons/icon-master.png.
+            // Linux uses the same PNG as the Compose window.
             macOS {
                 // jpackage requires a positive major version, including for pre-1.0 releases.
                 // Offset every major so macOS package versions keep increasing across 1.0.
@@ -181,7 +182,7 @@ compose.desktop {
                 minimumSystemVersion = "15.0"
             }
             linux {
-                iconFile.set(project.file("icons/icon.png"))
+                iconFile.set(project.file("src/main/composeResources/drawable/icon.png"))
                 packageName = "ejournal"
             }
             windows {
@@ -196,12 +197,7 @@ compose.desktop {
     }
 }
 
-// The runtime window icon (loaded via painterResource("icon.png") in main.kt) reuses the single
-// source of truth in icons/ — the same PNG jpackage ships for Linux — instead of a checked-in copy
-// under src/main/resources. Copying just icon.png onto the classpath root keeps the 1024² master and
-// the .icns/.ico container formats off the runtime classpath.
 tasks.named<ProcessResources>("processResources") {
-    from("icons/icon.png")
     from(rootProject.file("THIRD_PARTY_NOTICES.md"))
     from(rootProject.file("licenses/JetBrainsMono-OFL.txt")) { into("licenses") }
 }

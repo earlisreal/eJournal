@@ -44,6 +44,7 @@ import io.earlisreal.ejournal.ui.theme.NumberTextStyle
 import io.earlisreal.ejournal.ui.theme.Spacing
 import io.earlisreal.ejournal.ui.theme.priceDifferenceColor
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toInstant
 
 // column == null → a non-sortable column (Tags).
@@ -295,8 +296,8 @@ private fun formatSignedMoney(v: Double, symbol: String): String =
     (if (v < 0) "−" else "+") + symbol + "%,.2f".format(kotlin.math.abs(v))
 
 private fun formatDateTime(dt: kotlinx.datetime.LocalDateTime): String {
-    val mm = dt.monthNumber.toString().padStart(2, '0')
-    val dd = dt.dayOfMonth.toString().padStart(2, '0')
+    val mm = dt.month.number.toString().padStart(2, '0')
+    val dd = dt.day.toString().padStart(2, '0')
     val hh = dt.hour.toString().padStart(2, '0')
     val min = dt.minute.toString().padStart(2, '0')
     return "$mm/$dd $hh:$min"

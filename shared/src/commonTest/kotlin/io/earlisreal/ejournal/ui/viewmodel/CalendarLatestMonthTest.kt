@@ -2,13 +2,14 @@ package io.earlisreal.ejournal.ui.viewmodel
 
 import io.earlisreal.ejournal.domain.analytics.DaySummary
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.number
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 private fun latestTradeMonth(summaries: Map<LocalDate, DaySummary>): Pair<Int, Int>? {
     val latest = summaries.keys.maxOrNull() ?: return null
-    return latest.year to latest.monthNumber
+    return latest.year to latest.month.number
 }
 
 class CalendarLatestMonthTest {

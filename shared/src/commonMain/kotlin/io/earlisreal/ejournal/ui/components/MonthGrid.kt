@@ -28,6 +28,7 @@ import io.earlisreal.ejournal.ui.theme.AppTheme
 import io.earlisreal.ejournal.ui.theme.NumberTextStyle
 import io.earlisreal.ejournal.ui.theme.Spacing
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.number
 
 private val DOW = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 private val CellShape = RoundedCornerShape(8.dp)
@@ -68,7 +69,7 @@ fun MonthGrid(
                     DayCell(
                         date = date,
                         summary = summaries[date],
-                        isAdjacent = date.year != displayedYear || date.monthNumber != displayedMonth,
+                        isAdjacent = date.year != displayedYear || date.month.number != displayedMonth,
                         isToday = date == today,
                         isSelected = date == selectedDate,
                         onClick = { onSelectDay(date) },
@@ -130,7 +131,7 @@ private fun DayCell(
             .padding(horizontal = Spacing.xs, vertical = 4.dp),
     ) {
         Text(
-            date.dayOfMonth.toString(),
+            date.day.toString(),
             color = if (hasTrades) AppTheme.colors.textPrimary else AppTheme.colors.textMuted.copy(alpha = 0.55f),
             fontWeight = if (hasTrades) FontWeight.SemiBold else FontWeight.Normal,
             style = MaterialTheme.typography.labelSmall,

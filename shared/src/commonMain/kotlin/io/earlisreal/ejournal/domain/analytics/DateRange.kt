@@ -4,6 +4,7 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.minus
+import kotlinx.datetime.number
 
 data class DateRange(val from: LocalDate?, val to: LocalDate?)   // null bound = unbounded
 
@@ -19,9 +20,9 @@ fun resolveRange(
     DateRangePreset.THIS_WEEK ->
         DateRange(today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY), today)
     DateRangePreset.THIS_MONTH ->
-        DateRange(LocalDate(today.year, today.monthNumber, 1), today)
+        DateRange(LocalDate(today.year, today.month, 1), today)
     DateRangePreset.THIS_QUARTER -> {
-        val quarterStartMonth = ((today.monthNumber - 1) / 3) * 3 + 1
+        val quarterStartMonth = ((today.month.number - 1) / 3) * 3 + 1
         DateRange(LocalDate(today.year, quarterStartMonth, 1), today)
     }
     DateRangePreset.YTD ->

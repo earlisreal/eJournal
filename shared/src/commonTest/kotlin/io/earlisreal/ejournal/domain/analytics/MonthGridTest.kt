@@ -2,6 +2,7 @@ package io.earlisreal.ejournal.domain.analytics
 
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.Month
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
 import kotlin.test.Test
@@ -23,7 +24,7 @@ class MonthGridTest {
         assertCompleteMondayFirst(cells)
         assertEquals(LocalDate(2024, 8, 26), cells.first())
         assertEquals(LocalDate(2024, 10, 6), cells.last())
-        assertEquals(30, cells.count { it.monthNumber == 9 })
+        assertEquals(30, cells.count { it.month == Month.SEPTEMBER })
     }
 
     @Test
@@ -33,7 +34,7 @@ class MonthGridTest {
         assertCompleteMondayFirst(cells)
         assertEquals(LocalDate(2024, 5, 27), cells.first())
         assertEquals(LocalDate(2024, 6, 30), cells.last())
-        assertEquals(30, cells.count { it.monthNumber == 6 })
+        assertEquals(30, cells.count { it.month == Month.JUNE })
     }
 
     @Test
@@ -43,7 +44,7 @@ class MonthGridTest {
         assertCompleteMondayFirst(cells)
         assertEquals(LocalDate(2024, 1, 29), cells.first())
         assertEquals(LocalDate(2024, 3, 3), cells.last())
-        assertEquals(29, cells.count { it.monthNumber == 2 })
+        assertEquals(29, cells.count { it.month == Month.FEBRUARY })
     }
 
     @Test
@@ -53,7 +54,7 @@ class MonthGridTest {
         assertCompleteMondayFirst(cells)
         assertEquals(LocalDate(2023, 1, 30), cells.first())
         assertEquals(LocalDate(2023, 3, 5), cells.last())
-        assertEquals(28, cells.count { it.monthNumber == 2 })
+        assertEquals(28, cells.count { it.month == Month.FEBRUARY })
     }
 
     @Test

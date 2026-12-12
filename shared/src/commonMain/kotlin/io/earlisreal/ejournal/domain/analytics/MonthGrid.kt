@@ -15,7 +15,7 @@ fun monthGrid(year: Int, month: Int): List<LocalDate> {
     val start = first.minus(first.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
     val last = first.plus(1, DateTimeUnit.MONTH).minus(1, DateTimeUnit.DAY)
     val end = last.plus(7 - last.dayOfWeek.isoDayNumber, DateTimeUnit.DAY)
-    val daysInMonth = last.dayOfMonth
+    val daysInMonth = last.day
     val cells = ArrayList<LocalDate>(daysInMonth + 6)
     var date = start
     while (date <= end) {

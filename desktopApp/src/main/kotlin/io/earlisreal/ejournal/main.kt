@@ -5,12 +5,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import ejournal.desktopapp.generated.resources.Res
+import ejournal.desktopapp.generated.resources.icon
 import io.earlisreal.ejournal.demo.runCsvGenerator
 import io.earlisreal.ejournal.startup.AsyncInitializer
 import io.earlisreal.ejournal.startup.InitState
@@ -18,6 +19,7 @@ import io.earlisreal.ejournal.startup.buildReadyApp
 import io.earlisreal.ejournal.ui.startup.StartupErrorWindow
 import java.awt.Dimension
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 
 fun main(args: Array<String>) {
     StartupTrace.mark("main")
@@ -28,10 +30,7 @@ fun main(args: Array<String>) {
         return
     }
     application {
-        // The eJournal window icon (title bar + Windows taskbar). Without this the JetBrains Runtime
-        // logo is used. Resolved from the classpath root; the build copies desktopApp/icons/icon.png
-        // there via processResources (see desktopApp/build.gradle.kts) so there's no duplicate PNG.
-        val appIcon = painterResource("icon.png")
+        val appIcon = painterResource(Res.drawable.icon)
         // Build everything off the UI thread behind the native -splash; show the window only once ready.
         val initializer = remember { AsyncInitializer { buildReadyApp() } }
         val state by initializer.state.collectAsState()

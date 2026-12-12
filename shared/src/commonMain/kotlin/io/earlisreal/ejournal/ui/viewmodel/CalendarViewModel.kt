@@ -136,7 +136,7 @@ class CalendarViewModel(
 
     private fun shiftMonth(delta: Int) {
         val shifted = LocalDate(_state.value.year, _state.value.month, 1).plus(delta, DateTimeUnit.MONTH)
-        applyMonth(shifted.year, shifted.monthNumber)
+        applyMonth(shifted.year, shifted.month.number)
     }
 
     fun selectDay(date: LocalDate?) {
@@ -145,8 +145,8 @@ class CalendarViewModel(
             return
         }
         val current = _state.value
-        if (date.year != current.year || date.monthNumber != current.month) {
-            applyMonth(date.year, date.monthNumber)
+        if (date.year != current.year || date.month.number != current.month) {
+            applyMonth(date.year, date.month.number)
         }
         _state.value = _state.value.copy(selectedDate = date, selectedWeekStart = null)
     }
@@ -178,7 +178,7 @@ class CalendarViewModel(
     }
 
     private fun monthTotal(summaries: Map<LocalDate, DaySummary>, year: Int, month: Int): Double =
-        summaries.values.filter { it.date.year == year && it.date.monthNumber == month }.sumOf { it.netPnl }
+        summaries.values.filter { it.date.year == year && it.date.month.number == month }.sumOf { it.netPnl }
 }
 
 /** Month index for ordering comparisons: contiguous and monotonic across year boundaries. */

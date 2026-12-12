@@ -30,7 +30,7 @@ eJournal is a **free, open-source, local-first desktop trading journal**. Import
 - **Per-trade analysis** — candlestick chart (10-second eTape bars by default for sub-minute Positions when available, 1/5/15-minute intraday, or daily/weekly for swing trades) with your entries and exits plotted, a VWAP toggle, a transaction breakdown, and arrow-key navigation between trades.
 - **Trade chart printing** — choose **Print chart…** in Analysis or **Print charts…** in Trade Logs or a Reports group. Preview A4 pages in portrait or landscape, then print or save a PDF. Batch printing supports 1, 2, 3, 4, 6, or 8 trades per page with one or two timeframes per trade. Choose four timeframes when printing one or two trades per page. Preview options include grayscale, P&L, and fill markers. 10-second charts use native bars imported from eTape.
 - **Sortable, filterable trade log** — every closed position with entry/exit times & prices, shares, P&L, fees, and hold duration. Click through to the chart.
-- **Drag-and-drop import** — drop a CSV, let eJournal auto-detect the broker, and preview parsed transactions before committing.
+- **Drag-and-drop import** — drop a broker CSV or eToro XLSX statement, let eJournal auto-detect the format, and preview parsed transactions before committing.
 - **Opt-in market data** — Yahoo Finance and Alpaca requests are disabled by default and can be enabled in Settings; optional local eTape data remains available without network access.
 - **Direct Alpaca synchronization** — read-only import of executed US stock fills from a Paper or Live trading account, including partial fills.
 - **Direct Moomoo OpenD synchronization** — read-only, localhost-only import of live US stock orders, executions, and exact order fees.
@@ -53,9 +53,11 @@ New Alpaca fills preserve execution Instants. TradeZero preserves supported exec
 
 Existing database rows migrate with no timing proof. A source-backed reimport or normal broker refresh can fill missing facts only for an exact Portfolio/external-ID match with unchanged ledger datetime, symbol, action, price, and quantity. Inserted, timing-enriched, and conflicting counts are reported separately; conflicts retain established facts. Timing enrichment preserves financial history, fees, IDs, Tags, and Position Notes. There is no automatic full-history timing backfill. Changing a Portfolio's market clears date-only evidence while preserving absolute Instants.
 
-## Supported brokers
+## Supported trading platforms
 
-| Broker | Import format | Status |
+Support applies to the specific export or synchronization method below. A broker's website export and its desktop trading platform can have different formats; Charles Schwab transaction CSV support does not currently include thinkorswim exports.
+
+| Platform / broker | Import format | Status |
 | --- | --- | --- |
 | **Alpaca** | Trading API direct sync | ✅ Supported |
 | **TradeZero** | TradeHistory CSV export (plus optional API sync) | ✅ Supported |
@@ -70,9 +72,21 @@ Existing database rows migrate with no timing proof. A source-backed reimport or
 | **eToro** | Account statement XLSX (Account Activity sheet) | ✅ Supported |
 | **Generic CSV** | `datetime, symbol, action, price, shares, fees` | ✅ Manual fallback |
 
-Every file is auto-detected on drop (eToro by its workbook sheets, the rest by their CSV header). Only **buy/sell** rows are imported; option legs and non-trade rows (dividends, interest, transfers, cancelled orders, eToro deposits/withdrawals/overnight fees) are detected and skipped, with the skipped count shown in the import summary. Most US web exports are date-only — same-day trades land at midnight — except Webull, Interactive Brokers, Tastytrade, and eToro, which carry intraday execution times. eToro charges no per-trade commission (its cost is the spread), so imported eToro trades carry no fees.
+The named file formats are auto-detected on drop (eToro by its workbook sheets, the CSV formats by their headers). **Generic CSV is selected manually.** Only **buy/sell** rows are imported; option legs and non-trade rows (dividends, interest, transfers, cancelled orders, eToro deposits/withdrawals/overnight fees) are detected and skipped, with the skipped count shown in the import summary. Most US web exports are date-only — same-day transactions land at midnight. TradeZero, Moomoo, Webull, Interactive Brokers, Tastytrade, and eToro carry intraday timestamps; some order exports provide an order timestamp and average fill price rather than individual execution times. Imported eToro transactions carry no fees; overnight financing fees are skipped.
 
 Don't see your broker? Use the **Generic CSV** importer with any file that has the columns above, or open an issue/PR to add a parser.
+
+### Planned platform imports
+
+These imports are planned and are **not yet supported**. The plan favors each platform's normal structured export instead of requiring conversion to CSV.
+
+| Platform | Export to investigate | Scope |
+| --- | --- | --- |
+| **DAS Trader Pro** | Trade-log / execution-report CSV; other native variants after sample verification | First delivery: US-stock executions |
+| **thinkorswim** | Monitor → Account Statement CSV, Account Trade History section | First delivery: US-stock executions |
+| **MetaTrader 5** | Account-history reports in Excel/Open XML and HTML/HTM | Later delivery: requires instrument, quantity, currency, and P&L support |
+
+See the [platform import plan](./docs/plans/platform-file-import-plan.md) and [export-format research](./docs/research/platform-export-formats.md). Options, futures, forex, and CFD imports require more than a file parser; adding them must preserve correct quantities, fees, and realized P&L.
 
 ## Download
 

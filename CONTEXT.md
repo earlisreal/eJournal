@@ -8,6 +8,22 @@ eJournal records and reviews a trader's market activity as positions assembled f
 A user-created journal boundary for related market activity. It may receive manual imports or be linked to a brokerage account, but it is not itself a brokerage account.
 _Avoid_: Brokerage account, broker connection
 
+**Broker**:
+The institution that holds a trader's account and records its market activity and cash charges. A trader may access the same Broker through different Trading Platforms.
+_Avoid_: Portfolio, Trading Platform
+
+**Trading Platform**:
+The application through which a trader places Orders and reviews activity at a Broker. Its exported history may differ from the history supplied by the Broker's website.
+_Avoid_: Broker, Portfolio
+
+**Execution Export**:
+A file from a Broker or Trading Platform describing executed purchases and sales. It may accompany account balances, unfilled Orders, and Position summaries, which are distinct from executions.
+_Avoid_: Position summary, unfilled Order history
+
+**Export Timezone**:
+The timezone in which an Execution Export expresses its local clock times. It may differ from the exchange timezone of the instruments recorded.
+_Avoid_: Symbol timezone, exchange timezone
+
 **Transaction**:
 An executed purchase or sale of a quantity of one symbol at one time and price. A partially filled Order may produce multiple Transactions.
 _Avoid_: Trade, Order, Position

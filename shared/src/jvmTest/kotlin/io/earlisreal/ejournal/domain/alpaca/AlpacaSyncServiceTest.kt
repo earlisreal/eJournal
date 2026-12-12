@@ -6,16 +6,21 @@ import io.earlisreal.ejournal.background.BackgroundTaskTracker
 import io.earlisreal.ejournal.background.TaskState
 import io.earlisreal.ejournal.data.repository.AlpacaBrokerSecrets
 import io.earlisreal.ejournal.data.repository.TransactionRepository
+import io.earlisreal.ejournal.domain.FifoMatcher
 import io.earlisreal.ejournal.domain.broker.BrokerSyncDetail
 import io.earlisreal.ejournal.domain.broker.BrokerSyncOutcome
 import io.earlisreal.ejournal.domain.model.Action
 import io.earlisreal.ejournal.domain.model.Broker
 import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.domain.model.Portfolio
+import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.Transaction
 import io.earlisreal.ejournal.testutil.FakeCredentialsRepository
 import io.earlisreal.ejournal.testutil.FakePortfolioRepository
 import io.earlisreal.ejournal.testutil.FakePortfolioSettingsRepository
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -134,7 +139,7 @@ class AlpacaSyncServiceTest {
         )
 
     private fun service(
-        client: FakeAlpacaClient,
+        client: AlpacaBrokerClient,
         repo: TransactionRepository = DeduplicatingTransactionRepository(),
         settings: FakePortfolioSettingsRepository = FakePortfolioSettingsRepository(),
         tracker: BackgroundTaskTracker = BackgroundTaskTracker(),
@@ -296,6 +301,69 @@ class AlpacaSyncServiceTest {
         assertEquals(0.0, outcome.detail.feeSummary.unappliedFees, 1e-9)
         assertTrue(outcome.changed)
         assertEquals(AlpacaSettings.FEE_ALLOCATION_VERSION_VALUE, settings.getString(1L, AlpacaSettings.FEE_ALLOCATION_VERSION))
+    }
+
+    @Test
+    fun `backfills short sales and allocates fees without duplicating existing covers`() = runTest {
+        val cover = Transaction(
+            id = 1,
+            portfolioId = 1,
+            symbol = "NVDA",
+            datetime = LocalDateTime(2026, 2, 24, 9, 32, 14),
+            action = Action.BUY,
+            price = 156.89,
+            shares = 1.0,
+            fees = 0.0,
+            externalId = "alpaca:paper:acct-1:cover",
+            verifiedExecutionInstant = Instant.parse("2026-02-24T14:32:14Z"),
+        )
+        val repo = DeduplicatingTransactionRepository(initialTransactions = listOf(cover))
+        val settings = FakePortfolioSettingsRepository()
+        settings.putString(1L, AlpacaSettings.LAST_SYNCED_SOURCE, "paper:acct-1")
+        settings.putString(1L, AlpacaSettings.FEE_ALLOCATION_VERSION, "1")
+        val engine = MockEngine { request ->
+            val after = request.url.parameters["after"]
+            respond(
+                when (request.url.encodedPath) {
+                    "/v2/account" -> """{"id":"acct-1"}"""
+                    "/v2/assets" -> """[{"symbol":"NVDA","class":"us_equity"}]"""
+                    "/v2/account/activities/FILL" -> if (after == null) {
+                        """
+                        [
+                            {"id":"short","symbol":"NVDA","side":"sell_short","price":"156.85","qty":"1","transaction_time":"2026-02-24T14:32:02Z"},
+                            {"id":"cover","symbol":"NVDA","side":"buy","price":"156.89","qty":"1","transaction_time":"2026-02-24T14:32:14Z"}
+                        ]
+                        """.trimIndent()
+                    } else "[]"
+                    "/v2/account/activities/FEE" -> if (after == null) {
+                        """
+                        [{"id":"reg","activity_sub_type":"REG","date":"2026-02-24","created_at":"2026-02-25T01:00:00Z","status":"executed","currency":"USD","net_amount":"-0.01"}]
+                        """.trimIndent()
+                    } else "[]"
+                    else -> error("Unexpected Alpaca request: ${request.url.encodedPath}")
+                },
+            )
+        }
+        HttpClient(engine).use { httpClient ->
+            val (service, _) = service(AlpacaBrokerClientImpl(httpClient), repo, settings)
+
+            val backfill = assertIs<BrokerSyncOutcome.Imported>(service.syncIncremental(1L))
+            assertEquals(1, backfill.inserted)
+            assertTrue(backfill.detail.skipped.isEmpty())
+            val summary = backfill.detail.feeSummary!!
+            assertEquals(0.01, summary.allocatedFees, 1e-9)
+            assertEquals(0.0, summary.unappliedFees, 1e-9)
+            assertTrue(summary.warnings.isEmpty())
+
+            val incremental = assertIs<BrokerSyncOutcome.Imported>(service.syncIncremental(1L))
+            assertEquals(0, incremental.inserted)
+            assertEquals(2, repo.inserted.size)
+            assertEquals(cover, repo.inserted.single { it.externalId == cover.externalId })
+            val position = FifoMatcher.computeClosedPositions(repo.inserted).single()
+            assertEquals(TradeDirection.SHORT, position.direction)
+            assertTrue(position.isClosed)
+            assertEquals(-0.05, position.profitLoss, 1e-9)
+        }
     }
 
     @Test

@@ -1,7 +1,6 @@
 package io.earlisreal.ejournal.domain.alpaca
 
 import io.earlisreal.ejournal.domain.broker.BrokerSyncDetail
-import io.earlisreal.ejournal.domain.model.Action
 import io.earlisreal.ejournal.domain.model.Transaction
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
@@ -287,11 +286,7 @@ class AlpacaBrokerClientImpl(
         if (assetClass == AlpacaFillAssetClass.OPTION) return FillMapping.SkipOption
         if (assetClass != AlpacaFillAssetClass.US_EQUITY) return FillMapping.SkipNonEquity
         val fillId = id?.takeIf { it.isNotBlank() } ?: return FillMapping.SkipMalformed
-        val action = when (side?.lowercase()) {
-            "buy" -> Action.BUY
-            "sell" -> Action.SELL
-            else -> return FillMapping.SkipMalformed
-        }
+        val action = transactionAction ?: return FillMapping.SkipMalformed
         val price = price?.takeIf { it.isFinite() && it > 0.0 } ?: return FillMapping.SkipMalformed
         val shares = shares?.takeIf { it.isFinite() && it > 0.0 } ?: return FillMapping.SkipMalformed
         val transactionTime = transactionTime ?: return FillMapping.SkipMalformed

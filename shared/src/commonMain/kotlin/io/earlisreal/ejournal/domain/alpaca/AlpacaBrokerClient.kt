@@ -1,7 +1,8 @@
 package io.earlisreal.ejournal.domain.alpaca
 
-import io.earlisreal.ejournal.domain.model.Transaction
 import io.earlisreal.ejournal.domain.broker.BrokerSyncDetail
+import io.earlisreal.ejournal.domain.model.Action
+import io.earlisreal.ejournal.domain.model.Transaction
 import kotlinx.datetime.LocalDate
 import kotlin.time.Instant
 
@@ -31,7 +32,14 @@ data class AlpacaFillActivity(
     val shares: Double? = null,
     val transactionTime: Instant? = null,
     val assetClass: AlpacaFillAssetClass = AlpacaFillAssetClass.OTHER,
-)
+) {
+    internal val transactionAction: Action?
+        get() = when (side?.lowercase()) {
+            "buy" -> Action.BUY
+            "sell", "sell_short" -> Action.SELL
+            else -> null
+        }
+}
 
 data class AlpacaFeeActivity(
     val id: String? = null,

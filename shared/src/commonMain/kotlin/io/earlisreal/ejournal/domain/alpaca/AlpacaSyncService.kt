@@ -280,7 +280,7 @@ class AlpacaSyncService(
         assetClass == AlpacaFillAssetClass.US_EQUITY &&
             !id.isNullOrBlank() &&
             !symbol.isNullOrBlank() &&
-            (side.equals("buy", ignoreCase = true) || side.equals("sell", ignoreCase = true)) &&
+            transactionAction != null &&
             price?.let { it.isFinite() && it > 0.0 } == true &&
             shares?.let { it.isFinite() && it > 0.0 } == true &&
             transactionTime != null

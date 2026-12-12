@@ -7,7 +7,6 @@ internal expect suspend fun renderPrintPreview(document: TradePrintDocument, pag
 /** The selected printer can require more space at an edge than the preview preset. */
 internal class PreparedTradePrint(
     val margins: PrintMargins,
-    val hasPageRange: Boolean = false,
     val submit: suspend (TradePrintDocument) -> Unit,
 )
 

@@ -109,11 +109,8 @@ internal data class TradePrintDocument(
     val style: PrintStyle,
     val margins: PrintMargins = PrintMargins(mmToPoints(style.marginMm)),
     val overlapVolume: Boolean = false,
-    val groupedPages: List<List<GroupedPrintBlock>>? = null,
 ) {
-    val pageCount get() = groupedPages?.size ?: pages.size
-    val printable get() = groupedPages?.any { page -> page.any { it.hasBars } }
-        ?: pages.any { page -> page.any { it.bars.isNotEmpty() } }
+    val printable get() = pages.any { page -> page.any { it.bars.isNotEmpty() } }
 
     private val printableArea get() = Rect(margins.left, margins.top, layout.width - margins.right, layout.height - margins.bottom)
 

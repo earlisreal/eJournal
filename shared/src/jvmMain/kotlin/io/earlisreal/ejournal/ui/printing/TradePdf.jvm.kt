@@ -38,7 +38,7 @@ internal suspend fun writeTradeChartsPdf(document: TradePrintDocument, file: Pat
         pdf.documentInformation.title = "eJournal Trade Charts"
         val width = document.layout.width
         val height = document.layout.height
-        for (index in 0 until document.pageCount) {
+        for (index in document.pages.indices) {
             coroutineContext.ensureActive()
             val page = PDPage(PDRectangle(width, height))
             pdf.addPage(page)

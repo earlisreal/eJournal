@@ -8,6 +8,7 @@ import io.earlisreal.ejournal.data.repository.loadInitialPortfolioFilterState
 import io.earlisreal.ejournal.data.repository.loadPortfolioFilterPrefs
 import io.earlisreal.ejournal.data.repository.putPortfolioFilterPrefs
 import io.earlisreal.ejournal.domain.analytics.DateRangePreset
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.model.Broker
@@ -87,12 +88,16 @@ class PortfolioFilterSettingsMigrationTest {
 
     @Test
     fun switchingBetweenPortfoliosRestoresEachSavedSnapshot() = runTest {
-        val second = Portfolio(8L, "PH", Market.PH_STOCKS, Broker.ALPACA, "credential")
+        val second = portfolio.copy(id = 8L, name = "Second US Portfolio")
         val settingsRepository = FakeSettingsRepository(selectedPortfolioId = portfolio.id)
         val settings = InMemoryPortfolioSettings()
         val tags = TestTags(emptyList())
-        val firstFilters = PortfolioFilterPrefs(preset = DateRangePreset.THIS_MONTH, segment = Segment.DAY)
-        val secondFilters = PortfolioFilterPrefs(preset = DateRangePreset.LAST_YEAR, segment = Segment.SWING)
+        val firstFilters = PortfolioFilterPrefs(
+            preset = DateRangePreset.THIS_MONTH, segment = Segment.DAY, entryTime = EntryTimeFilter.Preset.RTH,
+        )
+        val secondFilters = PortfolioFilterPrefs(
+            preset = DateRangePreset.LAST_YEAR, segment = Segment.SWING, entryTime = EntryTimeFilter.Preset.OVERNIGHT,
+        )
         settings.putPortfolioFilterPrefs(portfolio.id, firstFilters)
         settings.putPortfolioFilterPrefs(second.id, secondFilters)
 
@@ -106,6 +111,8 @@ class PortfolioFilterSettingsMigrationTest {
             restoreActivePortfolioFilters(portfolio, settings, settingsRepository, tags),
         )
         assertEquals(7L, settingsRepository.selectedPortfolioIdValue)
+        val restarted = loadInitialPortfolioFilterState(listOf(portfolio, second), settingsRepository, settings, tags)
+        assertEquals(firstFilters, restarted.filters)
     }
 
     @Test

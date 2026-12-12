@@ -73,7 +73,7 @@ internal fun ReportsContent(
     val temporal = state.grouping in setOf(ReportGrouping.ENTRY_TIME, ReportGrouping.ENTRY_WEEKDAY, ReportGrouping.DURATION)
     val timingExplanation = when (state.grouping) {
         ReportGrouping.ENTRY_WEEKDAY -> "Weekdays need a confirmed entry date. Missing dates stay in Time unverified."
-        ReportGrouping.ENTRY_TIME -> "Entry slots need a confirmed execution time. Missing times stay in Time unverified."
+        ReportGrouping.ENTRY_TIME -> "Entry slots need a confirmed execution time. Positions in this report with missing entry times appear in Time unverified."
         else -> "Holding time needs confirmed opening and final-exit times. A day is 24 elapsed hours. Missing or conflicting times remain unverified."
     }
     var timingDetails by rememberSaveable { mutableStateOf(false) }
@@ -167,7 +167,7 @@ internal fun ReportsContent(
                                 }
                                 if (temporal && (timingDetails || (state.total > 0 && state.verified == 0))) {
                                     val explanation = if (state.verified == 0 && !timingDetails) "Timing is unverified for this history. Its results are included in Time unverified."
-                                    else "$timingExplanation Reimport supported broker history to enrich missing timing. Unverified Positions remain in totals."
+                                    else "$timingExplanation Reimport supported broker history to enrich missing timing."
                                     Text(explanation, color = colors.textMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                                 }
                                 Spacer(Modifier.height(12.dp))

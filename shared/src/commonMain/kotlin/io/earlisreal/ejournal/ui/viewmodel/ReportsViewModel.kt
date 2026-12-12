@@ -74,7 +74,7 @@ class ReportsViewModel(
                     positionTags.forPortfolio(id) to tagRepository.getAll(id)
                 }
                 if (request != generation) return@launch
-                val population = filterPositions(positions, next.dateRange, next.segment)
+                val population = filterPositions(positions, next.dateRange, next.segment, next.entryTime)
                 filtered = filterByTags(population.filter { it.isClosed }, next.selectedTagIds, next.tagMatch)
                 _state.value = _state.value.copy(stats = tagStats(population), allTags = tags)
                 regroup(loading = false)

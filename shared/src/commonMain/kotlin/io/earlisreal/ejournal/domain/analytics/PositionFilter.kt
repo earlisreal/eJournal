@@ -6,6 +6,7 @@ fun filterPositions(
     positions: List<ClosedPosition>,
     range: DateRange,
     segment: Segment,
+    entryTime: EntryTimeFilter = EntryTimeFilter.Preset.ALL_TIMES,
 ): List<ClosedPosition> = positions.filter { p ->
     val exitDate = p.exitDatetime.date
     val inRange = (range.from == null || exitDate >= range.from) &&
@@ -15,5 +16,5 @@ fun filterPositions(
         Segment.DAY -> classifyTradeType(p) == TradeType.DAY
         Segment.SWING -> classifyTradeType(p) == TradeType.SWING
     }
-    inRange && inSegment
+    inRange && inSegment && entryTime.matches(p)
 }

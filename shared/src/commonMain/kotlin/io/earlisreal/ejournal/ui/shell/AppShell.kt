@@ -32,6 +32,7 @@ import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.analytics.resolveRange
 import io.earlisreal.ejournal.domain.model.ClosedPosition
+import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.domain.model.Portfolio
 import io.earlisreal.ejournal.domain.moomoo.MoomooClient
 import io.earlisreal.ejournal.domain.alpaca.AlpacaBrokerClient
@@ -214,6 +215,10 @@ fun AppShell(
 
     val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
     val activePrefs = activeFilters.filters
+    val showPositionFilters = when (current) {
+        Destination.DASHBOARD, Destination.TRADE_LOGS, Destination.CALENDAR, Destination.REPORTS -> true
+        else -> false
+    }
     val customRange = activePrefs.customFrom?.let { from -> activePrefs.customTo?.let { to -> DateRange(from, to) } }
     val filterState = FilterState(
         portfolio = activeFilters.portfolio,
@@ -221,6 +226,7 @@ fun AppShell(
         segment = activePrefs.segment,
         selectedTagIds = activePrefs.selectedTagIds,
         tagMatch = activePrefs.tagMatch,
+        entryTime = activePrefs.entryTime,
     )
 
     val systemDark = isSystemInDarkTheme()
@@ -268,7 +274,10 @@ fun AppShell(
                             }) },
                             onSetTagMatch = { value -> updateFilters(transform = { it.copy(tagMatch = value) }) },
                             onClearTagFilter = { updateFilters(transform = { it.copy(selectedTagIds = emptySet()) }) },
-                            showTagFilter = current in setOf(Destination.DASHBOARD, Destination.TRADE_LOGS, Destination.CALENDAR, Destination.REPORTS),
+                            showTagFilter = showPositionFilters,
+                            entryTime = activePrefs.entryTime,
+                            onEntryTimeChange = { value -> updateFilters(transform = { it.copy(entryTime = value) }) },
+                            showEntryTimeFilter = showPositionFilters && activeFilters.portfolio?.market == Market.US_STOCKS,
                         )
                         content(
                             current,

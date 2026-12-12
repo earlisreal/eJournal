@@ -18,10 +18,12 @@ import androidx.compose.ui.unit.dp
 import io.earlisreal.ejournal.data.repository.TagRepository
 import io.earlisreal.ejournal.domain.analytics.DateRange
 import io.earlisreal.ejournal.domain.analytics.DateRangePreset
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.model.Portfolio
 import io.earlisreal.ejournal.ui.components.DateRangeFilter
+import io.earlisreal.ejournal.ui.components.EntryTimeFilterControl
 import io.earlisreal.ejournal.ui.components.PortfolioSwitcher
 import io.earlisreal.ejournal.ui.components.SegmentToggle
 import io.earlisreal.ejournal.ui.components.TagFilterControl
@@ -48,6 +50,9 @@ fun TopBar(
     onSetTagMatch: (TagMatch) -> Unit,
     onClearTagFilter: () -> Unit,
     showTagFilter: Boolean,
+    entryTime: EntryTimeFilter,
+    onEntryTimeChange: (EntryTimeFilter) -> Unit,
+    showEntryTimeFilter: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val surfaceColor = AppTheme.colors.surface
@@ -77,8 +82,13 @@ fun TopBar(
             key(selectedPortfolio?.id) {
                 DateRangeFilter(preset = preset, customRange = customRange, onChange = onDateChange, enabled = enabled)
             }
-            Spacer(Modifier.width(Spacing.lg))
         }
+        if (showEntryTimeFilter) {
+            key(selectedPortfolio?.id) {
+                EntryTimeFilterControl(entryTime, enabled, onEntryTimeChange)
+            }
+        }
+        if (showDateFilter || showEntryTimeFilter) Spacer(Modifier.width(Spacing.lg))
         SegmentToggle(segment = segment, onSegmentChange = onSegmentChange, enabled = enabled)
         if (showTagFilter && selectedPortfolio != null) {
             Spacer(Modifier.width(Spacing.md))

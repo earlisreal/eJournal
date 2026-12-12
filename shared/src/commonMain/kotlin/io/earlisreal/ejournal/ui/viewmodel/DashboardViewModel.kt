@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.earlisreal.ejournal.domain.PositionTagService
 import io.earlisreal.ejournal.domain.analytics.DashboardMetrics
 import io.earlisreal.ejournal.domain.analytics.DateRange
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.EquityPoint
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val RECENT_TRADE_LIMIT = 8
 private const val TOP_TRADE_LIMIT = 5
@@ -52,6 +54,7 @@ class DashboardViewModel(
         segment: Segment,
         selectedTagIds: Set<Long> = emptySet(),
         tagMatch: TagMatch = TagMatch.ANY,
+        entryTime: EntryTimeFilter = EntryTimeFilter.Preset.ALL_TIMES,
     ) {
         loadJob?.cancel()
         if (portfolioId == null) {
@@ -59,19 +62,20 @@ class DashboardViewModel(
             return
         }
         _state.value = _state.value.copy(loading = true)
-        loadJob = viewModelScope.launch(Dispatchers.Default) {
-            val positions = positionTags.forPortfolio(portfolioId)
-            val filtered = filterByTags(filterPositions(positions, range, segment), selectedTagIds, tagMatch)
-            val byRecency = filtered.sortedByDescending { it.exitDatetime }
-            _state.value = DashboardState(
-                metrics = computeMetrics(filtered),
-                equityCurve = equityCurve(filtered),
-                recentTrades = byRecency.take(RECENT_TRADE_LIMIT),
-                topTrades = filtered.filter { !it.isScratch && it.profitLoss > 0.0 }.sortedByDescending { it.profitLoss }.take(TOP_TRADE_LIMIT),
-                worstTrades = filtered.filter { !it.isScratch && it.profitLoss < 0.0 }.sortedBy { it.profitLoss }.take(TOP_TRADE_LIMIT),
-                tagStats = tagStats(filtered),
-                loading = false,
-            )
+        loadJob = viewModelScope.launch {
+            _state.value = withContext(Dispatchers.Default) {
+                val positions = positionTags.forPortfolio(portfolioId)
+                val filtered = filterByTags(filterPositions(positions, range, segment, entryTime), selectedTagIds, tagMatch)
+                val byRecency = filtered.sortedByDescending { it.exitDatetime }
+                DashboardState(
+                    metrics = computeMetrics(filtered),
+                    equityCurve = equityCurve(filtered),
+                    recentTrades = byRecency.take(RECENT_TRADE_LIMIT),
+                    topTrades = filtered.filter { !it.isScratch && it.profitLoss > 0.0 }.sortedByDescending { it.profitLoss }.take(TOP_TRADE_LIMIT),
+                    worstTrades = filtered.filter { !it.isScratch && it.profitLoss < 0.0 }.sortedBy { it.profitLoss }.take(TOP_TRADE_LIMIT),
+                    tagStats = tagStats(filtered),
+                )
+            }
         }
     }
 }

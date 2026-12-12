@@ -7,6 +7,7 @@ import io.earlisreal.ejournal.domain.analytics.CalendarEntry
 import io.earlisreal.ejournal.domain.analytics.calendarEntries
 import io.earlisreal.ejournal.domain.analytics.DateRange
 import io.earlisreal.ejournal.domain.analytics.DaySummary
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.analytics.dailySummaries
@@ -20,8 +21,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.number
 import kotlinx.datetime.plus
 
 data class CalendarState(
@@ -40,7 +43,7 @@ data class CalendarState(
 )
 
 /**
- * Loads the full (segment-filtered) closed-position history once, then displays one month at a time.
+ * Loads the filtered realization history, then displays one month at a time.
  * Month navigation just re-slices the loaded data — no reload — since daily summaries cover all dates.
  */
 class CalendarViewModel(
@@ -64,16 +67,20 @@ class CalendarViewModel(
      * latest. A genuine change (portfolio/segment switch, first load) snaps to the latest month.
      */
     private var loadedKey: LoadKey? = null
+    private var loadedEntryTime: EntryTimeFilter = EntryTimeFilter.Preset.ALL_TIMES
+    private var navigationDates: Set<LocalDate> = emptySet()
 
     fun load(
         portfolioId: Long?,
         segment: Segment,
         selectedTagIds: Set<Long> = emptySet(),
         tagMatch: TagMatch = TagMatch.ANY,
+        entryTime: EntryTimeFilter = EntryTimeFilter.Preset.ALL_TIMES,
     ) {
         loadJob?.cancel()
         if (portfolioId == null) {
             loadedKey = null
+            navigationDates = emptySet()
             _state.value = _state.value.copy(
                 summaries = emptyMap(), entriesByDay = emptyMap(), monthTotal = 0.0, loading = false,
                 selectedDate = null, selectedWeekStart = null, availableYears = emptyList(),
@@ -83,7 +90,7 @@ class CalendarViewModel(
         }
         val key = LoadKey(portfolioId, segment, selectedTagIds, tagMatch)
         val snapToLatest = key != loadedKey
-        loadedKey = key
+        val timeChanged = !snapToLatest && entryTime != loadedEntryTime
         _state.value = _state.value.copy(loading = true)
         loadJob = viewModelScope.launch(dispatcher) {
             val positions = filterByTags(
@@ -91,36 +98,36 @@ class CalendarViewModel(
                 selectedTagIds,
                 tagMatch,
             )
-            val entries = calendarEntries(positions)
+            val allEntries = calendarEntries(positions)
+            val dates = allEntries.mapTo(mutableSetOf()) { it.date }
+            val entries = if (entryTime.range == null) allEntries else allEntries.filter { entryTime.matches(it.position) }
             val summaries = dailySummaries(entries)
             val entriesByDay = entries.groupBy { it.date }
-            val availableYears = summaries.keys.map { it.year }.distinct().sorted()
-            val current = _state.value
-            val datasetChanged = entriesByDay != current.entriesByDay
-            val year: Int
-            val month: Int
-            if (snapToLatest) {
-                val latestDate = summaries.keys.maxOrNull()
-                year  = latestDate?.year        ?: current.year
-                month = latestDate?.monthNumber ?: current.month
-            } else {
-                year  = current.year
-                month = current.month
+            val availableYears = dates.map { it.year }.distinct().sorted()
+            withContext(Dispatchers.Main.immediate) {
+                val current = _state.value
+                val latestDate = if (snapToLatest) dates.maxOrNull() else null
+                val year = latestDate?.year ?: current.year
+                val month = latestDate?.month?.number ?: current.month
+                val keepSelection = !snapToLatest && (timeChanged || entriesByDay == current.entriesByDay)
+                navigationDates = dates
+                loadedKey = key
+                loadedEntryTime = entryTime
+                _state.value = current.copy(
+                    year              = year,
+                    month             = month,
+                    grid              = monthGrid(year, month),
+                    summaries         = summaries,
+                    entriesByDay      = entriesByDay,
+                    monthTotal        = monthTotal(summaries, year, month),
+                    loading           = false,
+                    availableYears    = availableYears,
+                    selectedDate      = current.selectedDate.takeIf { keepSelection },
+                    selectedWeekStart = current.selectedWeekStart.takeIf { keepSelection },
+                    canGoPrevious     = canGoPreviousMonth(dates, year, month),
+                    canGoNext         = canGoNextMonth(dates, year, month),
+                )
             }
-            _state.value = current.copy(
-                year           = year,
-                month          = month,
-                grid           = monthGrid(year, month),
-                summaries      = summaries,
-                entriesByDay   = entriesByDay,
-                monthTotal     = monthTotal(summaries, year, month),
-                loading        = false,
-                availableYears = availableYears,
-                selectedDate   = if (!snapToLatest && !datasetChanged) current.selectedDate else null,
-                selectedWeekStart = if (!snapToLatest && !datasetChanged) current.selectedWeekStart else null,
-                canGoPrevious  = canGoPreviousMonth(summaries, year, month),
-                canGoNext      = canGoNextMonth(summaries, year, month),
-            )
         }
     }
 
@@ -165,8 +172,8 @@ class CalendarViewModel(
             monthTotal    = monthTotal(s.summaries, year, month),
             selectedDate  = null,
             selectedWeekStart = null,
-            canGoPrevious = canGoPreviousMonth(s.summaries, year, month),
-            canGoNext     = canGoNextMonth(s.summaries, year, month),
+            canGoPrevious = canGoPreviousMonth(navigationDates, year, month),
+            canGoNext     = canGoNextMonth(navigationDates, year, month),
         )
     }
 
@@ -178,20 +185,20 @@ class CalendarViewModel(
 internal fun monthIndex(year: Int, month: Int): Int = year * 12 + (month - 1)
 
 /** Earliest..latest month (as [monthIndex]) that has a trade, or null when there are no trades. */
-internal fun tradeMonthBounds(summaries: Map<LocalDate, DaySummary>): IntRange? {
-    if (summaries.isEmpty()) return null
-    val indices = summaries.keys.map { monthIndex(it.year, it.monthNumber) }
+private fun tradeMonthBounds(dates: Set<LocalDate>): IntRange? {
+    if (dates.isEmpty()) return null
+    val indices = dates.map { monthIndex(it.year, it.month.number) }
     return indices.min()..indices.max()
 }
 
 /** Whether stepping back one month stays at or after the earliest month with a trade. */
-internal fun canGoPreviousMonth(summaries: Map<LocalDate, DaySummary>, year: Int, month: Int): Boolean {
-    val bounds = tradeMonthBounds(summaries) ?: return false
+internal fun canGoPreviousMonth(dates: Set<LocalDate>, year: Int, month: Int): Boolean {
+    val bounds = tradeMonthBounds(dates) ?: return false
     return monthIndex(year, month) > bounds.first
 }
 
 /** Whether stepping forward one month stays at or before the latest month with a trade. */
-internal fun canGoNextMonth(summaries: Map<LocalDate, DaySummary>, year: Int, month: Int): Boolean {
-    val bounds = tradeMonthBounds(summaries) ?: return false
+internal fun canGoNextMonth(dates: Set<LocalDate>, year: Int, month: Int): Boolean {
+    val bounds = tradeMonthBounds(dates) ?: return false
     return monthIndex(year, month) < bounds.last
 }

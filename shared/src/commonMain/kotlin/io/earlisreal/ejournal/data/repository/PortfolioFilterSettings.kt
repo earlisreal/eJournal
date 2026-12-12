@@ -1,12 +1,16 @@
 package io.earlisreal.ejournal.data.repository
 
 import io.earlisreal.ejournal.domain.analytics.DateRangePreset
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
+import io.earlisreal.ejournal.domain.analytics.EntryTimeRange
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.domain.model.Portfolio
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,6 +33,13 @@ fun encodePortfolioFilterPrefs(prefs: PortfolioFilterPrefs): String {
             normalized.selectedTagIds.sorted().forEach { add(JsonPrimitive(it)) }
         })
         put("tagMatch", normalized.tagMatch.name)
+        when (val entryTime = normalized.entryTime) {
+            is EntryTimeFilter.Preset -> put("entryTime", entryTime.name)
+            is EntryTimeFilter.Custom -> put("entryTime", buildJsonObject {
+                put("start", entryTime.range.start.toString())
+                put("end", entryTime.range.end.toString())
+            })
+        }
     }.toString()
 }
 
@@ -45,6 +56,7 @@ fun decodePortfolioFilterPrefs(value: String?): PortfolioFilterPrefs {
         segment = fields.enumValue("segment", Segment.ALL),
         selectedTagIds = fields.tagIds(),
         tagMatch = fields.enumValue("tagMatch", TagMatch.ANY),
+        entryTime = fields["entryTime"].decodeEntryTime() ?: EntryTimeFilter.Preset.ALL_TIMES,
     )
     return normalizePortfolioFilterPrefs(filters)
 }
@@ -52,7 +64,7 @@ fun decodePortfolioFilterPrefs(value: String?): PortfolioFilterPrefs {
 fun normalizePortfolioFilterPrefs(prefs: PortfolioFilterPrefs): PortfolioFilterPrefs = when {
     prefs.preset != DateRangePreset.CUSTOM -> prefs.copy(customFrom = null, customTo = null)
     prefs.customFrom == null || prefs.customTo == null || prefs.customFrom > prefs.customTo ->
-        PortfolioFilterPrefs(segment = prefs.segment, selectedTagIds = prefs.selectedTagIds, tagMatch = prefs.tagMatch)
+        prefs.copy(preset = DateRangePreset.ALL_TIME, customFrom = null, customTo = null)
     else -> prefs
 }
 
@@ -116,6 +128,16 @@ private inline fun <reified T : Enum<T>> JsonObject.enumValue(key: String, defau
 
 private fun JsonObject.dateValue(key: String): LocalDate? =
     (this[key] as? JsonPrimitive)?.contentOrNull?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+private fun JsonElement?.decodeEntryTime(): EntryTimeFilter? = when (this) {
+    is JsonPrimitive -> EntryTimeFilter.Preset.entries.firstOrNull { it.name == contentOrNull }
+    is JsonObject -> runCatching {
+        val start = LocalTime.parse((getValue("start") as JsonPrimitive).content)
+        val end = LocalTime.parse((getValue("end") as JsonPrimitive).content)
+        EntryTimeFilter.Custom(EntryTimeRange(start, end))
+    }.getOrNull()
+    else -> null
+}
 
 private fun JsonObject.tagIds(): Set<Long> =
     (this["selectedTagIds"] as? JsonArray)?.mapNotNull { element ->

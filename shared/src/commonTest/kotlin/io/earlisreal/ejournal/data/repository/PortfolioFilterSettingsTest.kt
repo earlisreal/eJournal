@@ -1,9 +1,12 @@
 package io.earlisreal.ejournal.data.repository
 
 import io.earlisreal.ejournal.domain.analytics.DateRangePreset
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
+import io.earlisreal.ejournal.domain.analytics.EntryTimeRange
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -18,6 +21,7 @@ class PortfolioFilterSettingsTest {
             segment = Segment.DAY,
             selectedTagIds = setOf(3L, 5L),
             tagMatch = TagMatch.ALL,
+            entryTime = EntryTimeFilter.Custom(EntryTimeRange(LocalTime(22, 0), LocalTime(2, 0))),
         )
 
         assertEquals(expected, decodePortfolioFilterPrefs(encodePortfolioFilterPrefs(expected)))
@@ -47,5 +51,21 @@ class PortfolioFilterSettingsTest {
         assertEquals(DateRangePreset.ALL_TIME, filters.preset)
         assertEquals(null, filters.customFrom)
         assertEquals(null, filters.customTo)
+    }
+
+    @Test
+    fun entryTimeRecoversIndependentlyFromOtherSavedFilters() {
+        val recovered = decodePortfolioFilterPrefs(
+            """{"preset":"CUSTOM","segment":"DAY","entryTime":"RTH"}""",
+        )
+        assertEquals(DateRangePreset.ALL_TIME, recovered.preset)
+        assertEquals(EntryTimeFilter.Preset.RTH, recovered.entryTime)
+
+        val invalid = decodePortfolioFilterPrefs(
+            """{"preset":"THIS_MONTH","segment":"DAY","entryTime":{"start":"09:30","end":"09:30"}}""",
+        )
+        assertEquals(EntryTimeFilter.Preset.ALL_TIMES, invalid.entryTime)
+        assertEquals(DateRangePreset.THIS_MONTH, invalid.preset)
+        assertEquals(Segment.DAY, invalid.segment)
     }
 }

@@ -66,7 +66,7 @@ fun DashboardScreen(
     val state by vm.state.collectAsState()
 
     LaunchedEffect(filter, refreshOnStartup, refreshRevision) {
-        vm.load(filter.portfolio?.id, filter.dateRange, filter.segment, filter.selectedTagIds, filter.tagMatch)
+        vm.load(filter.portfolio?.id, filter.dateRange, filter.segment, filter.selectedTagIds, filter.tagMatch, filter.entryTime)
     }
 
     ScreenScaffold(title = "Dashboard") {

@@ -1,6 +1,7 @@
 package io.earlisreal.ejournal.data.repository
 
 import io.earlisreal.ejournal.domain.analytics.DateRangePreset
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.TagMatch
 import io.earlisreal.ejournal.ui.theme.ThemeMode
@@ -14,6 +15,7 @@ data class PortfolioFilterPrefs(
     val segment: Segment = Segment.ALL,
     val selectedTagIds: Set<Long> = emptySet(),
     val tagMatch: TagMatch = TagMatch.ANY,
+    val entryTime: EntryTimeFilter = EntryTimeFilter.Preset.ALL_TIMES,
 )
 
 /** Legacy machine-wide filter state, read only while migrating to Portfolio settings. */

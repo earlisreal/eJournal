@@ -6,6 +6,7 @@ import io.earlisreal.ejournal.data.repository.TagRepository
 import io.earlisreal.ejournal.domain.ClosedPositionService
 import io.earlisreal.ejournal.domain.FifoMatcher
 import io.earlisreal.ejournal.domain.PositionTagService
+import io.earlisreal.ejournal.domain.analytics.EntryTimeFilter
 import io.earlisreal.ejournal.domain.analytics.Segment
 import io.earlisreal.ejournal.domain.analytics.calendarAnalysisPositions
 import io.earlisreal.ejournal.domain.analytics.TagMatch
@@ -31,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModelTest {
@@ -57,11 +59,19 @@ class CalendarViewModelTest {
     private fun pos(year: Int, month: Int, day: Int, pnl: Double = 0.0): ClosedPosition =
         posAt(LocalDateTime(year, month, day, 15, 0), pnl)
 
-    private fun swingPosition(firstExit: String = "2024-05-31T23:59", lastExit: String = "2024-06-01T00:01") =
+    private fun swingPosition(
+        firstExit: String = "2024-05-31T23:59",
+        lastExit: String = "2024-06-01T00:01",
+        closedShares: Double = 60.0,
+        openingInstant: Instant? = null,
+    ) =
         FifoMatcher.computeClosedPositions(listOf(
-            tx("open").copy(id = 1, datetime = LocalDateTime.parse("2024-05-27T09:00"), price = 10.0, shares = 100.0, fees = 10.0),
+            tx("open").copy(
+                id = 1, datetime = LocalDateTime.parse("2024-05-27T09:00"), price = 10.0,
+                shares = 100.0, fees = 10.0, verifiedExecutionInstant = openingInstant,
+            ),
             tx("partial").copy(id = 2, datetime = LocalDateTime.parse(firstExit), action = Action.SELL, price = 12.0, shares = 40.0, fees = 4.0),
-            tx("close").copy(id = 3, datetime = LocalDateTime.parse(lastExit), action = Action.SELL, price = 15.0, shares = 60.0, fees = 6.0),
+            tx("close").copy(id = 3, datetime = LocalDateTime.parse(lastExit), action = Action.SELL, price = 15.0, shares = closedShares, fees = 6.0),
         )).single()
 
     /** ClosedPositionService backed by a per-portfolio marker tx + a compute that maps it to fixtures. */
@@ -128,6 +138,36 @@ class CalendarViewModelTest {
         assertTrue(vm.state.value.canGoNext)
         vm.load(1L, Segment.ALL)
         assertEquals(LocalDate(2024, 5, 31), vm.state.value.selectedDate)
+    }
+
+    @Test
+    fun `entry time selects a still-open Position and keeps its exits on their dates`() = runTest {
+        val position = swingPosition(
+            closedShares = 30.0, openingInstant = Instant.parse("2024-05-27T14:00:00Z"),
+        )
+        assertFalse(position.isClosed)
+        val vm = newVm(serviceWith(mapOf(1L to listOf(position))))
+        val monday = LocalDate(2024, 5, 27)
+        val friday = LocalDate(2024, 5, 31)
+        val saturday = LocalDate(2024, 6, 1)
+
+        vm.load(1L, Segment.ALL, entryTime = EntryTimeFilter.Preset.RTH)
+        assertEquals(listOf(friday, saturday), vm.entriesForWeek(monday).map { it.date })
+        assertEquals(72.0, vm.state.value.summaries[friday]?.netPnl)
+        assertEquals(141.0, vm.state.value.summaries[saturday]?.netPnl)
+        vm.selectDay(friday)
+
+        vm.load(1L, Segment.ALL, entryTime = EntryTimeFilter.Preset.PRE_MARKET)
+        assertEquals(5, vm.state.value.month)
+        assertEquals(friday, vm.state.value.selectedDate)
+        assertEquals(0.0, vm.state.value.monthTotal)
+        assertTrue(vm.state.value.canGoNext)
+        assertTrue(vm.entriesForWeek(monday).isEmpty())
+        vm.selectWeek(monday)
+
+        vm.load(1L, Segment.ALL, entryTime = EntryTimeFilter.Preset.RTH)
+        assertEquals(monday, vm.state.value.selectedWeekStart)
+        assertEquals(listOf(40.0, 30.0), vm.entriesForWeek(monday).map { it.shares })
     }
 
     @Test

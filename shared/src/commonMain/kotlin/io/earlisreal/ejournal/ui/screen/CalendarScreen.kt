@@ -81,8 +81,8 @@ fun CalendarScreen(
     val vm = viewModel { CalendarViewModel(positionTags, today.year, today.monthNumber) }
     val state by vm.state.collectAsState()
 
-    LaunchedEffect(filter.portfolio, filter.segment, filter.selectedTagIds, filter.tagMatch) {
-        vm.load(filter.portfolio?.id, filter.segment, filter.selectedTagIds, filter.tagMatch)
+    LaunchedEffect(filter.portfolio, filter.segment, filter.selectedTagIds, filter.tagMatch, filter.entryTime) {
+        vm.load(filter.portfolio?.id, filter.segment, filter.selectedTagIds, filter.tagMatch, filter.entryTime)
     }
 
     ScreenScaffold(title = "Calendar") {

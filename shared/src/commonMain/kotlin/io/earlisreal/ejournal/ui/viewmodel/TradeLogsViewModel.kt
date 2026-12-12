@@ -58,7 +58,7 @@ class TradeLogsViewModel(
         loadJob = viewModelScope.launch {
             val (positions, tags) = withContext(Dispatchers.IO) {
                 val positions = positionTags.forPortfolio(portfolioId)
-                val ranged = filterPositions(positions, filter.dateRange, filter.segment)
+                val ranged = filterPositions(positions, filter.dateRange, filter.segment, filter.entryTime)
                 filterByTags(ranged, filter.selectedTagIds, filter.tagMatch) to tagRepository.getAll(portfolioId)
             }
             filtered = positions

@@ -8,17 +8,13 @@ import io.earlisreal.ejournal.domain.marketdata.BarAggregator
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.PositionChartData
 import io.earlisreal.ejournal.domain.model.ClosedPosition
+import io.earlisreal.ejournal.ui.chart.positionChartWindow
 import io.github.earlisreal.wickplot.BarWindow
-import io.github.earlisreal.wickplot.ChartInitialView
-import io.github.earlisreal.wickplot.TradeFramingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.coroutines.coroutineContext
-import kotlin.time.Duration
 
 internal val analysisDualTimeframes = listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC)
 internal val batchDualTimeframes = listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN)
@@ -184,13 +180,10 @@ internal suspend fun loadPrintPages(
         return try {
             val raw = if (tf == ChartTimeframe.TEN_SEC) source.nativeTenSecondBars(position) else source.bars(position, tf)
             val dates = position.entryDatetime.date..position.exitDatetime.date
-            val mode = if (tf == ChartTimeframe.DAILY || tf == ChartTimeframe.WEEKLY) TradeFramingMode.CALENDAR else TradeFramingMode.INTRADAY
-            val aggregated = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf).bars else emptyList()
-            val bars = if (mode == TradeFramingMode.INTRADAY) {
-                aggregated.throughContiguousExitContext(position, tf.barDuration)
-            } else aggregated
-            val window = ChartInitialView.forTrade(bars, position.entryDatetime, position.exitDatetime, mode)
-            PrintChart(position, tf, bars, window, unavailable = "${tf.label} data unavailable".takeIf { bars.isEmpty() })
+            val bars = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf).bars else emptyList()
+            val window = positionChartWindow(bars, tf, position.entryDatetime, position.exitDatetime)
+            if (window.visibleBars == 0) PrintChart(position, tf, unavailable = "${tf.label} data unavailable")
+            else PrintChart(position, tf, bars, window)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -205,21 +198,4 @@ internal suspend fun loadPrintPages(
             selected.map { chart(position, it) }
         }
     }
-}
-
-private fun List<Bar>.throughContiguousExitContext(position: ClosedPosition, barDuration: Duration): List<Bar> {
-    var last = indexOfLast { it.timestamp <= position.exitDatetime }
-    val exitBar = getOrNull(last) ?: return emptyList()
-    if (exitBar.timestamp.date < position.entryDatetime.date) return emptyList()
-
-    val exit = position.exitDatetime.toInstant(TimeZone.UTC)
-    var nextTime = exitBar.timestamp.toInstant(TimeZone.UTC) + barDuration
-    // When the exit candle is missing, stop at the last bar before the exit.
-    if (exit < nextTime) {
-        while (last < lastIndex && this[last + 1].timestamp.toInstant(TimeZone.UTC) == nextTime) {
-            last++
-            nextTime += barDuration
-        }
-    }
-    return subList(0, last + 1)
 }

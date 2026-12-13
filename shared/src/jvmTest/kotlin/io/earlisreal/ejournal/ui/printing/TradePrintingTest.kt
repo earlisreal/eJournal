@@ -31,6 +31,28 @@ import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 
 class TradePrintingTest {
+    @Test fun individualPrintGivesTheSetupThirtyFiveBarsAndTheExitTwenty() = runBlocking {
+        val position = dayPosition(1, 10, 0, holdMinutes = 5)
+        val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN,
+            PositionChartData(ChartRepository(fullDay = true))).single().single()
+
+        assertEquals(60, chart.window.visibleBars)
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 25), chart.startTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 10, 25), chart.endTime)
+    }
+
+    @Test fun earlyPositionUsesOnlySameDayMinuteSetupAndAllowsPriorSessionOnFiveMinuteChart() = runBlocking {
+        val position = dayPosition(1, 4, 12, holdMinutes = 5)
+        val source = PositionChartData(ChartRepository(fullDay = true, previousSession = true))
+        val charts = loadPrintPages(listOf(position), PrintLayout(1, 2), null, source,
+            listOf(ChartTimeframe.ONE_MIN, ChartTimeframe.FIVE_MIN)).single()
+
+        assertEquals(LocalDateTime(2026, 10, 12, 4, 0), charts[0].startTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 4, 37), charts[0].endTime)
+        assertEquals(37, charts[0].window.visibleBars)
+        assertEquals(LocalDateTime(2026, 10, 9, 17, 5), charts[1].startTime)
+    }
+
     @Test fun groupedChartsUseAnalysisContextAndEverySelectedFill() = runBlocking {
         val morning = dayPosition(1, 10, 0)
         val nearby = dayPosition(3, 10, 12, direction = TradeDirection.SHORT)
@@ -38,9 +60,11 @@ class TradePrintingTest {
         val document = grouped(listOf(morning, nearby), listOf(unselected))
         val page = document.pages.single()
         assertEquals(listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC), page.map { it.timeframe })
+        assertEquals(LocalDateTime(2026, 10, 12, 7, 0), page[0].startTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 12, 0), page[0].endTime)
         val minute = page[1]
-        assertEquals(LocalDateTime(2026, 10, 12, 9, 45), minute.startTime)
-        assertEquals(LocalDateTime(2026, 10, 12, 10, 57), minute.endTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 24), minute.startTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 10, 36), minute.endTime)
         assertEquals(listOf(10.7, 10.5, 10.7, 10.5), minute.groupMarkers.map { it.marker.price })
         assertEquals(listOf(TradeDirection.LONG, TradeDirection.LONG, TradeDirection.SHORT, TradeDirection.SHORT),
             minute.groupMarkers.map { it.direction })
@@ -60,12 +84,16 @@ class TradePrintingTest {
     }
 
     @Test fun widelySpacedPositionsFlowAcrossPagesAtLargeCandleSpacing() = runBlocking {
-        val positions = List(5) { dayPosition(it * 2L + 1, 9 + it, 40) }
-        val document = grouped(positions, options = GroupedPrintPreferences(spacing = CandleSpacing.EXTRA_LARGE))
+        val positions = listOf(9, 10, 11, 12, 15).mapIndexed { index, hour -> dayPosition(index * 2L + 1, hour, 40) }
+        val repository = ChartRepository(fullDay = true, omitBar = { timeframe, time ->
+            timeframe == Timeframe.ONE_MINUTE && time.hour == 15 && time.minute in 45..49
+        })
+        val document = grouped(positions, options = GroupedPrintPreferences(spacing = CandleSpacing.EXTRA_LARGE), repository = repository)
         assertEquals(5, document.pages.size)
         assertEquals((1..5).toList(), document.groupedPages.values.map { it.number })
         assertEquals(setOf(ChartTimeframe.FIFTEEN_MIN), document.pages.map { it.first().timeframe }.toSet())
         assertEquals(1, document.pages.map { it.first().window }.distinct().size)
+        assertTrue(document.pages.first().first().endTime > LocalDateTime(2026, 10, 12, 16, 0))
         val executions = document.pages.flatMap { page -> page.filter { it.timeframe == ChartTimeframe.TEN_SEC } }
         assertEquals(10, executions.sumOf { chart ->
             chart.groupMarkers.count { it.marker.barIndex in chart.window.startIndex until chart.window.startIndex + chart.window.visibleBars }
@@ -363,20 +391,21 @@ class TradePrintingTest {
 
     @Test fun tenSecondChartsKeepAllFillsAndStopAtTheFirstPostExitGap() = runBlocking {
         val position = fixture()
-        val cutoff = LocalDateTime(2026, 10, 12, 9, 30, 20)
+        val lastVisible = LocalDateTime(2026, 10, 12, 9, 30, 20)
         val missing = setOf(LocalDateTime(2026, 10, 12, 9, 30), LocalDateTime(2026, 10, 12, 9, 30, 30))
         val source = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
             timeframe == Timeframe.TEN_SECONDS && time in missing
         }))
         val chart = loadPrintPages(listOf(position), PrintLayout(1, 2), null, source, analysisDualTimeframes).single().last()
-        assertEquals(cutoff, chart.bars.last().timestamp)
-        assertEquals(position.transactions.size, markersFor(position, chart.bars, chart.timeframe).size)
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 30, 30), chart.endTime)
+        val visible = chart.window.startIndex until chart.window.startIndex + chart.window.visibleBars
+        assertEquals(position.transactions.size, markersFor(position, chart.bars, chart.timeframe).count { it.barIndex in visible })
 
         val immediateGap = PositionChartData(ChartRepository(omitBar = { timeframe, time ->
-            timeframe == Timeframe.TEN_SECONDS && time == cutoff
+            timeframe == Timeframe.TEN_SECONDS && time == lastVisible
         }))
         val afterGap = loadPrintPages(listOf(position), PrintLayout(1, 2), null, immediateGap, analysisDualTimeframes).single().last()
-        assertEquals(LocalDateTime(2026, 10, 12, 9, 30, 10), afterGap.bars.last().timestamp)
+        assertEquals(lastVisible, afterGap.endTime)
     }
 
     @Test fun gapsFollowThePrintedTimeframeAfterAggregation() = runBlocking {
@@ -390,8 +419,8 @@ class TradePrintingTest {
             loadPrintPages(listOf(position), PrintLayout(1, 1), timeframe, source).single().single()
         }
         assertEquals(
-            listOf(31, 35, 30).map { LocalDateTime(2026, 10, 12, 9, it) },
-            charts.take(3).map { it.bars.last().timestamp },
+            listOf(32, 40, 45).map { LocalDateTime(2026, 10, 12, 9, it) },
+            charts.take(3).map { it.endTime },
         )
         for (timeframe in listOf(ChartTimeframe.DAILY, ChartTimeframe.WEEKLY)) {
             val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), timeframe, source).single().single()
@@ -404,7 +433,7 @@ class TradePrintingTest {
         val exitCandle = LocalDateTime(2026, 10, 12, 9, 30)
         val source = PositionChartData(ChartRepository(omitBar = { _, time -> time == exitCandle }))
         val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN, source).single().single()
-        assertEquals(LocalDateTime(2026, 10, 12, 9, 29), chart.bars.last().timestamp)
+        assertEquals(exitCandle, chart.endTime)
 
         val laterOnly = PositionChartData(ChartRepository(omitBar = { _, time -> time <= exitCandle }))
         val unavailable = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN, laterOnly).single().single()
@@ -574,6 +603,7 @@ class TradePrintingTest {
         val adjacentMinute: Boolean = false,
         val omitBar: (Timeframe, LocalDateTime) -> Boolean = { _, _ -> false },
         val fullDay: Boolean = false,
+        val previousSession: Boolean = false,
     ) : MarketDataRepository {
         var reads = 0
         override suspend fun upsertBars(market: Market, bars: List<Bar>) = Unit
@@ -593,13 +623,16 @@ class TradePrintingTest {
                 timeframe == Timeframe.TEN_SECONDS -> 275
                 else -> 90
             }
-            return List(count) { index ->
-                val time = (start + (index * step).seconds).toLocalDateTime(TimeZone.UTC)
+            fun session(sessionStart: kotlin.time.Instant) = List(count) { index ->
+                val time = (sessionStart + (index * step).seconds).toLocalDateTime(TimeZone.UTC)
                 val minuteIndex = if (fullDay && timeframe == Timeframe.TEN_SECONDS) index / 6.0 else index.toDouble()
                 val open = 10.3 + sin(minuteIndex * 0.12) * 0.16 + minuteIndex * 0.001
                 val close = open + sin(index * 0.8) * 0.065
                 Bar(symbol, timeframe, time, open, maxOf(open, close) + 0.025, minOf(open, close) - 0.02, close, 300L + index * (index % 7))
-            }.filter {
+            }
+            val current = session(start)
+            val bars = if (previousSession) session(LocalDateTime(2026, 10, 9, 4, 0).toInstant(TimeZone.UTC)) + current else current
+            return bars.filter {
                 it.timestamp in from..to && !omitBar(timeframe, it.timestamp) &&
                     (!dropSecond || timeframe != Timeframe.TEN_SECONDS || it.timestamp != LocalDateTime(2026, 10, 12, 9, 30, 10))
             }

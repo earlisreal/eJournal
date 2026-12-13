@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.ui.chart.canvas.CandlestickCanvasChart
+import io.earlisreal.ejournal.ui.chart.positionChartWindow
 import io.earlisreal.ejournal.ui.components.AppTextButton
 import io.earlisreal.ejournal.ui.components.LoadingIndicator
 import io.earlisreal.ejournal.ui.theme.AppTheme
@@ -46,6 +47,7 @@ import io.earlisreal.ejournal.ui.viewmodel.AnalysisPane
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisState
 import io.earlisreal.ejournal.ui.viewmodel.DAY_TIMEFRAMES
 import io.earlisreal.ejournal.ui.viewmodel.SWING_TIMEFRAMES
+import io.github.earlisreal.wickplot.BarWindow
 
 private val AnalysisLayout.cells: List<IntRect>
     get() = when (this) {
@@ -161,6 +163,14 @@ private fun ChartPane(
     onTimeframeChange: (ChartTimeframe?) -> Unit,
 ) {
     var resetVersion by remember { mutableIntStateOf(0) }
+    val bars = pane.chartData?.bars
+    val position = state.position
+    val initialWindow = remember(bars, position, pane.timeframe) {
+        bars?.let {
+            if (position == null) BarWindow.initial(it.size)
+            else positionChartWindow(it, pane.timeframe, position.entryDatetime, position.exitDatetime)
+        }
+    }
     Column(Modifier.background(AppTheme.colors.surface)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
             var expanded by remember(state.positionVersion) { mutableStateOf(false) }
@@ -191,13 +201,13 @@ private fun ChartPane(
             AppTextButton(
                 "Reset", { resetVersion++ },
                 modifier = Modifier.semantics { contentDescription = "Reset chart ${index + 1}" },
-                enabled = pane.chartData != null,
+                enabled = initialWindow != null && initialWindow.visibleBars > 0,
             )
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when {
                 pane.loading -> LoadingIndicator()
-                pane.chartData == null -> Column(Modifier.padding(Spacing.sm), horizontalAlignment = Alignment.CenterHorizontally) {
+                initialWindow == null || initialWindow.visibleBars == 0 -> Column(Modifier.padding(Spacing.sm), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No ${pane.timeframe.label} market data", style = MaterialTheme.typography.bodyMedium)
                     Text(
                         when {
@@ -211,7 +221,7 @@ private fun ChartPane(
                 }
                 else -> key(state.positionVersion, pane.timeframe, resetVersion) {
                     CandlestickCanvasChart(
-                        pane, state.position, state.vwapEnabled, overlapVolume, Modifier.fillMaxSize(),
+                        pane, position, state.vwapEnabled, overlapVolume, initialWindow, Modifier.fillMaxSize(),
                     )
                 }
             }

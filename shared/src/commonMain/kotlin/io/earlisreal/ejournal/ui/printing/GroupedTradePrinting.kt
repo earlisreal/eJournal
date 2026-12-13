@@ -13,10 +13,9 @@ import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.chart.canvas.markerFor
+import io.earlisreal.ejournal.ui.chart.positionChartWindow
 import io.github.earlisreal.wickplot.BarWindow
-import io.github.earlisreal.wickplot.ChartInitialView
 import io.github.earlisreal.wickplot.PriceMarker
-import io.github.earlisreal.wickplot.TradeFramingMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.datetime.LocalDate
@@ -136,12 +135,8 @@ private data class ChartSeries(
     val bars: List<Bar>,
     val positions: List<ClosedPosition>,
 ) {
-    private val framing = if (timeframe == ChartTimeframe.DAILY || timeframe == ChartTimeframe.WEEKLY) {
-        TradeFramingMode.CALENDAR
-    } else TradeFramingMode.INTRADAY
-
     fun frame(entry: LocalDateTime, exit: LocalDateTime): IntRange {
-        val window = ChartInitialView.forTrade(bars, entry, exit, framing)
+        val window = positionChartWindow(bars, timeframe, entry, exit)
         return window.startIndex until window.startIndex + window.visibleBars
     }
 
@@ -200,8 +195,10 @@ private suspend fun planGroup(
         val empty = PrintChart(first, options.timeframes.first(), unavailable = "No chart data available")
         return GroupPlan(listOf(listOf(listOf(empty))), notices)
     }
+    val firstEntry = positions.minOf { it.entryDatetime }
+    val lastExit = positions.maxOf { it.exitDatetime }
     val overview = series.first()
-    val overviewRange = overview.positions.map { overview.frame(it.entryDatetime, it.exitDatetime) }.cover()
+    val overviewRange = overview.frame(firstEntry, lastExit)
     val promoted = if (overview.timeframe == ChartTimeframe.FIVE_MIN && overviewRange.barCount > capacity) {
         series(ChartTimeframe.FIFTEEN_MIN)
     } else null
@@ -210,12 +207,7 @@ private suspend fun planGroup(
         val current = if (index == 0) actualOverview else data
         val windows = when {
             index == 0 && (current.timeframe != ChartTimeframe.TEN_SEC || overviewRange.barCount <= capacity) -> {
-                val range = if (promoted == null) overviewRange else {
-                    val start = overview.bars[overviewRange.first].timestamp
-                    val end = overview.bars[overviewRange.last].timestamp.plusBars(ChartTimeframe.FIVE_MIN.barDuration)
-                    val left = promoted.bars.indexOfLast { it.timestamp <= start }.coerceAtLeast(0)
-                    left..promoted.bars.indexOfLast { it.timestamp < end }.coerceAtLeast(left)
-                }
+                val range = promoted?.frame(firstEntry, lastExit) ?: overviewRange
                 range.split(capacity)
             }
             else -> detailWindows(current, capacity)
@@ -302,8 +294,6 @@ private fun matchScore(parent: PrintChart, child: PrintChart): Duration {
 }
 
 private val IntRange.barCount get() = last - first + 1
-private fun List<IntRange>.cover(): IntRange = minOf { it.first }..maxOf { it.last }
-
 private fun IntRange.split(capacity: Int): List<IntRange> = buildList {
     if (barCount <= capacity) {
         add(this@split)

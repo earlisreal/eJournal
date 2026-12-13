@@ -6,11 +6,9 @@ import androidx.compose.ui.Modifier
 import io.github.earlisreal.wickplot.BarWindow
 import io.github.earlisreal.wickplot.CandlestickCanvasChart
 import io.github.earlisreal.wickplot.ChartAppearance
-import io.github.earlisreal.wickplot.ChartInitialView
 import io.github.earlisreal.wickplot.LineOverlay
 import io.github.earlisreal.wickplot.LinePoint
 import io.github.earlisreal.wickplot.PriceMarker
-import io.github.earlisreal.wickplot.TradeFramingMode
 import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.VwapPoint
@@ -33,6 +31,7 @@ fun CandlestickCanvasChart(
     position: ClosedPosition?,
     vwapEnabled: Boolean,
     overlapVolume: Boolean,
+    initialWindow: BarWindow,
     modifier: Modifier = Modifier,
 ) {
     val bars = pane.chartData?.bars ?: emptyList()
@@ -59,13 +58,6 @@ fun CandlestickCanvasChart(
         val points = if (vwapEnabled && intraday) vwapFor(bars, pane.chartData?.vwap.orEmpty()) else emptyList()
         if (points.isEmpty()) emptyList() else listOf(LineOverlay(points = points, label = "VWAP"))
     }
-    val initialWindow = remember(bars, position, tf) {
-        if (position != null && bars.isNotEmpty()) {
-            val mode = if (intraday) TradeFramingMode.INTRADAY else TradeFramingMode.CALENDAR
-            ChartInitialView.forTrade(bars, position.entryDatetime, position.exitDatetime, mode)
-        } else BarWindow.initial(bars.size)
-    }
-
     val market = position?.market
     val backgroundBands = remember(bars, market, intraday, colors.background) {
         sessionBackgroundBands(bars, market, intraday, colors.background)

@@ -156,7 +156,7 @@ fun App(
                 onTagDeleted = nav.onTagDeleted,
                 onPrint = { positions, checkedOnly ->
                     val mode = if (checkedOnly) TradePrintMode.SELECTED_TRADES else TradePrintMode.TRADE_PICKER
-                    tradePrint = TradePrintRequest(positions, mode = mode)
+                    tradePrint = TradePrintRequest(positions, mode = mode, portfolioId = filter.portfolio?.id)
                 },
             )
             Destination.IMPORT -> ImportScreen(
@@ -181,7 +181,9 @@ fun App(
                 onSelectTag = nav.onSelectTag,
                 onAnalyze = nav.onAnalyze,
                 onTagDeleted = nav.onTagDeleted,
-                onPrint = { tradePrint = TradePrintRequest(it.toList(), mode = TradePrintMode.TRADE_PICKER) },
+                onPrint = {
+                    tradePrint = TradePrintRequest(it.toList(), mode = TradePrintMode.TRADE_PICKER, portfolioId = filter.portfolio?.id)
+                },
             )
             Destination.ANALYSIS -> AnalysisScreen(
                 positions = nav.analysisPositions,
@@ -220,7 +222,9 @@ fun App(
             )
         }
         tradePrint?.let {
-            TradePrintDialog(it, marketDataRepository, settingsRepository, overlapVolume) { tradePrint = null }
+            TradePrintDialog(it, marketDataRepository, settingsRepository, overlapVolume, positionTags::forPortfolio) {
+                tradePrint = null
+            }
         }
     }
 }

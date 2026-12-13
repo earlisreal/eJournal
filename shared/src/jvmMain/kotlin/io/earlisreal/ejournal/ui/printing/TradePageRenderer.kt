@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
+import io.earlisreal.ejournal.domain.marketdata.containingBar
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.ui.chart.canvas.markersFor
@@ -29,6 +30,7 @@ import io.earlisreal.ejournal.ui.chart.canvas.tradeBuyMarkerColor
 import io.earlisreal.ejournal.ui.chart.canvas.tradeSellMarkerColor
 import io.earlisreal.ejournal.ui.components.signedMoney
 import io.github.earlisreal.wickplot.ChartAppearance
+import io.github.earlisreal.wickplot.BackgroundBand
 import io.github.earlisreal.wickplot.ChartColors
 import io.github.earlisreal.wickplot.ChartViewport
 import io.github.earlisreal.wickplot.drawCandlestickChart
@@ -55,8 +57,23 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
         surface.canvas.scale(scale, scale)
         CanvasDrawScope().draw(density, layoutDirection, surface.canvas.asComposeCanvas(), logicalSize) {
             val charts = document.pages[page]
-            val headers = document.headerBounds()
-            if (headers.isNotEmpty()) {
+            val group = document.groupedPages[page]
+            val headers = if (group == null) document.headerBounds() else emptyList()
+            if (group != null) {
+                val bounds = group.headerBounds(document.printableArea)
+                val first = group.positions.first()
+                inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
+                    val pnl = if (document.style.showPnl) {
+                        " · P&L ${signedMoney(group.positions.sumOf { it.profitLoss }, first.market.symbol)}"
+                    } else ""
+                    val count = group.positions.size
+                    printText(
+                        text, "${first.symbol} · ${first.entryDatetime.date} · $count " +
+                            (if (count == 1) "position" else "positions") + " · Sheet ${group.number} of ${group.total}$pnl",
+                        0f, bold = true,
+                    )
+                }
+            } else if (headers.isNotEmpty()) {
                 val chartsPerTrade = document.layout.timeframesPerTrade
                 headers.zip(charts.chunked(chartsPerTrade)).forEach { (bounds, tradeCharts) ->
                     inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
@@ -64,10 +81,20 @@ internal fun renderTradePage(document: TradePrintDocument, page: Int, dpi: Int):
                     }
                 }
             }
-            charts.zip(document.chartBounds()).forEach { (chart, bounds) ->
+            val bounds = group?.chartBounds(document.printableArea) ?: document.chartBounds()
+            val detailBands = group?.rows?.flatMapIndexed { index, row ->
+                row.map { chart ->
+                    if (group.highlightDetails) chart.detailBands(group.rows.getOrNull(index + 1).orEmpty(), document.style.grayscale)
+                    else emptyList()
+                }
+            }.orEmpty()
+            charts.zip(bounds).forEachIndexed { index, (chart, bounds) ->
                 inset(bounds.left, bounds.top, size.width - bounds.right, size.height - bounds.bottom) {
                     clipRect {
-                        drawPrintChart(chart, document.style, text, headers.isEmpty(), document.overlapVolume)
+                        drawPrintChart(
+                            chart, document.style, text, group == null && headers.isEmpty(), document.overlapVolume,
+                            grouped = group != null, detailBands = detailBands.getOrElse(index) { emptyList() },
+                        )
                     }
                 }
             }
@@ -95,13 +122,21 @@ private fun DrawScope.drawPrintChart(
     text: TextMeasurer,
     showTradeDetails: Boolean,
     overlapVolume: Boolean,
+    grouped: Boolean,
+    detailBands: List<BackgroundBand>,
 ) {
     val position = chart.position
     val title = if (showTradeDetails) {
         "${position.symbol} · ${chart.timeframe.label} · ${position.entryDatetime.date}"
-    } else {
-        chart.timeframe.label
-    }
+    } else if (grouped && chart.unavailable == null) {
+        val start = chart.startTime
+        val end = chart.endTime
+        val sameDay = start.date == end.date
+        val length = if (chart.timeframe == ChartTimeframe.TEN_SEC) 8 else 5
+        val range = if (sameDay && chart.intraday) "${start.time.toString().take(length)}–${end.time.toString().take(length)}"
+        else "${start.date}–${end.date}"
+        "${chart.timeframe.label} · $range"
+    } else chart.timeframe.label
     val caption = if (showTradeDetails) printPnl(position, style) else null
     val titleHeight = printText(text, title, 0f, bold = true)
     val captionHeight = if (caption == null) 0f else printText(text, caption, titleHeight)
@@ -111,29 +146,41 @@ private fun DrawScope.drawPrintChart(
         return
     }
     val colors = printColors(style.grayscale, position.direction)
-    val markers = if (style.showMarkers) markersFor(position, chart.bars, chart.timeframe) else emptyList()
+    val markers = if (style.showMarkers && !grouped) markersFor(position, chart.bars, chart.timeframe) else emptyList()
     val sessionBands = if (style.highlightExtendedHours) {
         sessionBackgroundBands(chart.bars, position.market, chart.intraday, Color.White)
     } else emptyList()
     inset(0f, chartTop, 0f, 0f) {
-        drawCandlestickChart(
-            bars = chart.bars,
-            markers = markers,
-            viewport = ChartViewport.fit(chart.bars, chart.window),
-            colors = colors,
-            textMeasurer = text,
-            title = "",
-            intraday = chart.intraday,
-            backgroundBands = if (style.grayscale) sessionBands.map { it.copy(color = Color.Black.copy(alpha = 0.045f)) } else sessionBands,
-            appearance = ChartAppearance(
-                reservedVolumeFraction = 0.23f,
-                overlapVolume = overlapVolume,
-                compactCandles = true,
-                adaptiveTimeAxis = true,
-                timeAxisSeconds = chart.timeframe == ChartTimeframe.TEN_SEC,
-                showMarkerOutline = false,
-            ),
+        val viewport = ChartViewport.fit(chart.bars, chart.window)
+        val appearance = ChartAppearance(
+            reservedVolumeFraction = 0.23f,
+            overlapVolume = overlapVolume,
+            compactCandles = true,
+            adaptiveTimeAxis = true,
+            timeAxisSeconds = chart.timeframe == ChartTimeframe.TEN_SEC,
+            showMarkerOutline = false,
         )
+        val bands = (if (style.grayscale) sessionBands.map { it.copy(color = Color.Black.copy(alpha = 0.045f)) } else sessionBands) + detailBands
+        if (grouped && style.showMarkers) {
+            drawGroupedCandlestickChart(chart, viewport, colors, text, appearance, bands, style.grayscale)
+        } else {
+            drawCandlestickChart(
+                chart.bars, markers, viewport, colors, text, "", intraday = chart.intraday,
+                backgroundBands = bands, appearance = appearance,
+            )
+        }
+    }
+}
+
+private fun PrintChart.detailBands(children: List<PrintChart>, grayscale: Boolean): List<BackgroundBand> {
+    if (bars.isEmpty()) return emptyList()
+    val color = if (grayscale) Color(0xFF707070).copy(alpha = 0.12f) else Color(0xFF3D84BF).copy(alpha = 0.13f)
+    return children.mapNotNull { child ->
+        val first = bars.indexOfFirst { it.timestamp >= child.startTime }
+        val containing = bars.containingBar(child.startTime, timeframe.barDuration)
+        val last = bars.indexOfLast { it.timestamp < child.endTime }
+        val start = containing ?: first
+        if (start >= 0 && last >= start) BackgroundBand(start, last + 1, color) else null
     }
 }
 

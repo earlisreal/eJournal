@@ -19,6 +19,7 @@ internal data class TradePrintPreferences(
     val analysis: PrintModePreferences = PrintModePreferences(),
     val selectedTrades: PrintModePreferences = PrintModePreferences(),
     val style: PrintStyle = PrintStyle(),
+    val grouped: GroupedPrintPreferences = GroupedPrintPreferences(),
 ) {
     fun mode(selectPositions: Boolean): PrintModePreferences = if (selectPositions) selectedTrades else analysis
 
@@ -79,6 +80,8 @@ internal fun SettingsRepository.loadTradePrintPreferences(): TradePrintPreferenc
     return restored.copy(
         analysis = restored.analysis.validated(batch = false),
         selectedTrades = restored.selectedTrades.validated(batch = true),
+        grouped = restored.grouped.copy(timeframes = restored.grouped.timeframes.distinct()
+            .ifEmpty { defaults.grouped.timeframes }),
         style = restored.style.copy(
             marginMm = restored.style.marginMm.takeIf { it in printMarginOptions } ?: defaults.style.marginMm,
         ),

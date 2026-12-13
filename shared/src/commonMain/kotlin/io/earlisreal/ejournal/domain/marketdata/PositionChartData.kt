@@ -14,6 +14,7 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 internal class PositionChartData(
@@ -55,13 +56,7 @@ internal class PositionChartData(
     suspend fun nativeTenSecondBars(position: ClosedPosition): List<Bar> {
         if (position.market != Market.US_STOCKS || classifyTradeType(position) != TradeType.DAY) return emptyList()
         val bars = bars(position, ChartTimeframe.TEN_SEC)
-        val times = position.transactions.map { it.datetime }.ifEmpty { listOf(position.entryDatetime, position.exitDatetime) }
-        val covered = times.all { time ->
-            val index = bars.binarySearchBy(time) { it.timestamp }.let { if (it >= 0) it else -it - 2 }
-            val start = bars.getOrNull(index)?.timestamp?.toInstant(TimeZone.UTC)
-            start != null && time.toInstant(TimeZone.UTC) < start + 10.seconds
-        }
-        return if (covered) bars else emptyList()
+        return if (bars.coversTenSecondFills(position)) bars else emptyList()
     }
 
     private data class Query(
@@ -76,4 +71,15 @@ internal class PositionChartData(
         val ALL_HISTORY = LocalDateTime(LocalDate(1900, 1, 1), LocalTime(0, 0)) to
             LocalDateTime(LocalDate(2100, 1, 1), LocalTime(0, 0))
     }
+}
+
+internal fun List<Bar>.coversTenSecondFills(position: ClosedPosition): Boolean {
+    val times = position.transactions.map { it.datetime }.ifEmpty { listOf(position.entryDatetime, position.exitDatetime) }
+    return times.all { containingBar(it, 10.seconds) != null }
+}
+
+internal fun List<Bar>.containingBar(time: LocalDateTime, duration: Duration): Int? {
+    val index = binarySearchBy(time) { it.timestamp }.let { if (it >= 0) it else -it - 2 }
+    val start = getOrNull(index)?.timestamp?.toInstant(TimeZone.UTC) ?: return null
+    return index.takeIf { time.toInstant(TimeZone.UTC) < start + duration }
 }

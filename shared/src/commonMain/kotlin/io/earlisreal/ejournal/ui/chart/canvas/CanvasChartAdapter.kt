@@ -14,13 +14,13 @@ import io.github.earlisreal.wickplot.TradeFramingMode
 import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.VwapPoint
+import io.earlisreal.ejournal.domain.marketdata.containingBar
 import io.earlisreal.ejournal.domain.model.Action
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.TradeDirection
+import io.earlisreal.ejournal.domain.model.Transaction
 import io.earlisreal.ejournal.ui.theme.AppTheme
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisPane
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
 
 /**
  * Maps an [AnalysisPane] onto the plain data the native [CandlestickCanvasChart] draws, and bridges the
@@ -95,12 +95,14 @@ private val INTRADAY = setOf(ChartTimeframe.TEN_SEC, ChartTimeframe.ONE_MIN, Cha
 internal fun markersFor(position: ClosedPosition, bars: List<Bar>, timeframe: ChartTimeframe): List<PriceMarker> {
     if (bars.isEmpty()) return emptyList()
     val seen = HashSet<Long>()
-    return position.transactions.filter { seen.add(it.id) }.mapNotNull { tx ->
-        val idx = bars.indexOfLast { it.timestamp <= tx.datetime }
-        val bar = bars.getOrNull(idx)
-        if (bar == null || tx.datetime.toInstant(UTC) >= bar.timestamp.toInstant(UTC) + timeframe.barDuration) null
-        else PriceMarker(barIndex = idx, price = tx.price, isBuy = tx.action == Action.BUY)
+    return position.transactions.mapNotNull { tx ->
+        if (seen.add(tx.id)) markerFor(tx, bars, timeframe) else null
     }
+}
+
+internal fun markerFor(tx: Transaction, bars: List<Bar>, timeframe: ChartTimeframe): PriceMarker? {
+    val index = bars.containingBar(tx.datetime, timeframe.barDuration) ?: return null
+    return PriceMarker(barIndex = index, price = tx.price, isBuy = tx.action == Action.BUY)
 }
 
 /** Anchor each VWAP point to its bar by timestamp so the line tracks the candles. */
@@ -115,5 +117,3 @@ private fun vwapFor(bars: List<Bar>, vwap: List<VwapPoint>): List<LinePoint> {
         indices[p.timestamp]?.let { LinePoint(barIndex = it, value = p.value) }
     }
 }
-
-private val UTC = TimeZone.UTC

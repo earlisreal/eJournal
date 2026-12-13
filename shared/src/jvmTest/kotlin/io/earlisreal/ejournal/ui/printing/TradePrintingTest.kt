@@ -31,6 +31,120 @@ import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 
 class TradePrintingTest {
+    @Test fun groupedChartsUseAnalysisContextAndEverySelectedFill() = runBlocking {
+        val morning = dayPosition(1, 10, 0)
+        val nearby = dayPosition(3, 10, 12, direction = TradeDirection.SHORT)
+        val unselected = dayPosition(5, 14, 0)
+        val document = grouped(listOf(morning, nearby), listOf(unselected))
+        val page = document.pages.single()
+        assertEquals(listOf(ChartTimeframe.FIVE_MIN, ChartTimeframe.ONE_MIN, ChartTimeframe.TEN_SEC), page.map { it.timeframe })
+        val minute = page[1]
+        assertEquals(LocalDateTime(2026, 10, 12, 9, 45), minute.startTime)
+        assertEquals(LocalDateTime(2026, 10, 12, 10, 57), minute.endTime)
+        assertEquals(listOf(10.7, 10.5, 10.7, 10.5), minute.groupMarkers.map { it.marker.price })
+        assertEquals(listOf(TradeDirection.LONG, TradeDirection.LONG, TradeDirection.SHORT, TradeDirection.SHORT),
+            minute.groupMarkers.map { it.direction })
+        val image = renderTradePage(document, 0, dpi = 110)
+        val colors = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            .map { java.awt.Color(it) }
+        assertTrue(colors.any { it.blue > 215 && it.red < 105 && it.green in 135..200 })
+        assertTrue(colors.any { it.red > 230 && it.blue in 165..212 && it.green in 135..190 })
+        System.getenv("EJOURNAL_PRINT_SAMPLES")?.let { output ->
+            val directory = File(output).apply { mkdirs() }
+            ImageIO.write(image, "png", File(directory, "grouped-preview.png"))
+        }
+
+        val expanded = grouped(listOf(morning, nearby), listOf(unselected), GroupedPrintPreferences(includeAll = true))
+        assertTrue(expanded.groupedPages.values.all { it.positions == listOf(morning, nearby, unselected) })
+        assertTrue(expanded.pages.size > document.pages.size)
+    }
+
+    @Test fun widelySpacedPositionsFlowAcrossPagesAtLargeCandleSpacing() = runBlocking {
+        val positions = List(5) { dayPosition(it * 2L + 1, 9 + it, 40) }
+        val document = grouped(positions, options = GroupedPrintPreferences(spacing = CandleSpacing.EXTRA_LARGE))
+        assertEquals(5, document.pages.size)
+        assertEquals((1..5).toList(), document.groupedPages.values.map { it.number })
+        assertEquals(setOf(ChartTimeframe.FIFTEEN_MIN), document.pages.map { it.first().timeframe }.toSet())
+        assertEquals(1, document.pages.map { it.first().window }.distinct().size)
+        val executions = document.pages.flatMap { page -> page.filter { it.timeframe == ChartTimeframe.TEN_SEC } }
+        assertEquals(10, executions.sumOf { chart ->
+            chart.groupMarkers.count { it.marker.barIndex in chart.window.startIndex until chart.window.startIndex + chart.window.visibleBars }
+        })
+        val image = renderTradePage(document, 4, dpi = 110)
+        assertTrue(image.width > image.height)
+        val pdf = Files.createTempFile("ejournal-grouped-print", ".pdf")
+        try {
+            writeTradeChartsPdf(document, pdf)
+            Loader.loadPDF(pdf.toFile()).use { assertEquals(5, it.numberOfPages) }
+        } finally {
+            Files.deleteIfExists(pdf)
+        }
+    }
+
+    @Test fun longDayPositionKeepsMinuteContextAndUsesExecutionCloseUps() = runBlocking {
+        val position = dayPosition(1, 9, 30, holdMinutes = 300)
+        val doc = grouped(listOf(position))
+        val minute = doc.pages.flatMap { page -> page.filter { it.timeframe == ChartTimeframe.ONE_MIN } }.distinct()
+        assertTrue(minute.size >= 2)
+        assertEquals(10, minute.first().window.startIndex + minute.first().window.visibleBars - minute[1].window.startIndex)
+        assertTrue(minute.any { position.entryDatetime >= it.startTime && position.entryDatetime < it.endTime })
+        assertTrue(minute.any { position.exitDatetime >= it.startTime && position.exitDatetime < it.endTime })
+        val execution = doc.pages.flatMap { page -> page.filter { it.timeframe == ChartTimeframe.TEN_SEC } }
+        assertEquals(2, execution.size)
+        assertTrue(execution.all { it.window.visibleBars == 60 })
+        assertTrue(doc.pages.any { page ->
+            val context = page.singleOrNull { it.timeframe == ChartTimeframe.ONE_MIN }
+            val detail = page.singleOrNull { it.timeframe == ChartTimeframe.TEN_SEC }
+            context != null && detail != null &&
+                position.exitDatetime >= maxOf(context.startTime, detail.startTime) &&
+                position.exitDatetime < minOf(context.endTime, detail.endTime)
+        })
+    }
+
+    @Test fun missingNativeBarsReclaimSpaceWithoutDroppingAvailableDetail() = runBlocking {
+        val positions = listOf(dayPosition(1, 10, 0), dayPosition(3, 13, 0))
+        val repository = ChartRepository(fullDay = true, omitBar = { tf, time ->
+            tf == Timeframe.TEN_SECONDS && time.hour == 13
+        })
+        val doc = grouped(positions, repository = repository)
+        assertTrue(doc.groupedPages.values.all { "10s data missing for 1 of 2 positions" in it.notices })
+        assertEquals(1, doc.pages.flatten().count { it.timeframe == ChartTimeframe.TEN_SEC })
+        val none = grouped(positions, repository = ChartRepository(fullDay = true, omitBar = { tf, _ ->
+            tf == Timeframe.TEN_SECONDS
+        }))
+        assertTrue(none.pages.flatten().none { it.timeframe == ChartTimeframe.TEN_SEC })
+        assertTrue(none.groupedPages.values.all { "10s data unavailable" in it.notices })
+        val missingMinute = grouped(positions, repository = ChartRepository(fullDay = true, omitBar = { tf, time ->
+            tf == Timeframe.ONE_MINUTE && time.hour == 13
+        }))
+        assertTrue(missingMinute.groupedPages.values.all { "1m data missing for 1 of 2 positions" in it.notices })
+    }
+
+    private suspend fun grouped(
+        selected: List<ClosedPosition>,
+        others: List<ClosedPosition> = emptyList(),
+        options: GroupedPrintPreferences = GroupedPrintPreferences(),
+        repository: ChartRepository = ChartRepository(fullDay = true),
+    ) = loadGroupedPrintDocument(
+        selected, selected + others, options, PositionChartData(repository, cacheReads = true),
+        PrintStyle(), PrintMargins(mmToPoints(10)), overlapVolume = false,
+    )
+
+    private fun dayPosition(
+        id: Long, hour: Int, minute: Int, holdMinutes: Int = 4, direction: TradeDirection = TradeDirection.LONG,
+    ): ClosedPosition {
+        val template = fixture(direction = direction)
+        val entry = LocalDateTime(2026, 10, 12, hour, minute)
+        val exit = (entry.toInstant(TimeZone.UTC) + (holdMinutes * 60 - 10).seconds).toLocalDateTime(TimeZone.UTC)
+        return template.copy(
+            entryDatetime = entry, exitDatetime = exit,
+            transactions = listOf(
+                template.transactions[0].copy(id = id, datetime = entry, verifiedExecutionInstant = unambiguousEasternInstant(entry)),
+                template.transactions[2].copy(id = id + 1, datetime = exit, verifiedExecutionInstant = unambiguousEasternInstant(exit)),
+            ),
+        )
+    }
+
     @Test fun sheetsPaginateInSourceOrderAndKeepPartialPages() = runBlocking {
         val positions = List(9) { fixture("TEST${it + 1}") }
         for (count in listOf(1, 4, 5, 9)) {
@@ -459,6 +573,7 @@ class TradePrintingTest {
         val readError: Boolean = false,
         val adjacentMinute: Boolean = false,
         val omitBar: (Timeframe, LocalDateTime) -> Boolean = { _, _ -> false },
+        val fullDay: Boolean = false,
     ) : MarketDataRepository {
         var reads = 0
         override suspend fun upsertBars(market: Market, bars: List<Bar>) = Unit
@@ -467,15 +582,21 @@ class TradePrintingTest {
         override suspend fun getBars(symbol: String, timeframe: Timeframe, market: Market, from: LocalDateTime, to: LocalDateTime): List<Bar> {
             reads++
             check(!readError)
-            val start = LocalDateTime(2026, 10, if (adjacentMinute) 13 else 12, 9, 0).toInstant(TimeZone.UTC)
+            val start = LocalDateTime(2026, 10, if (adjacentMinute) 13 else 12, if (fullDay) 4 else 9, 0).toInstant(TimeZone.UTC)
             val step = when (timeframe) {
                 Timeframe.TEN_SECONDS -> 10
                 Timeframe.ONE_MINUTE -> 60
                 Timeframe.DAILY -> 86400
             }
-            return List(if (timeframe == Timeframe.TEN_SECONDS) 275 else 90) { index ->
+            val count = when {
+                fullDay && timeframe != Timeframe.DAILY -> 16 * 3600 / step
+                timeframe == Timeframe.TEN_SECONDS -> 275
+                else -> 90
+            }
+            return List(count) { index ->
                 val time = (start + (index * step).seconds).toLocalDateTime(TimeZone.UTC)
-                val open = 10.3 + sin(index * 0.12) * 0.16 + index * 0.001
+                val minuteIndex = if (fullDay && timeframe == Timeframe.TEN_SECONDS) index / 6.0 else index.toDouble()
+                val open = 10.3 + sin(minuteIndex * 0.12) * 0.16 + minuteIndex * 0.001
                 val close = open + sin(index * 0.8) * 0.065
                 Bar(symbol, timeframe, time, open, maxOf(open, close) + 0.025, minOf(open, close) - 0.02, close, 300L + index * (index % 7))
             }.filter {

@@ -35,6 +35,7 @@ internal data class TradePrintRequest(
     val positions: List<ClosedPosition>,
     val activeTimeframe: ChartTimeframe? = null,
     val mode: TradePrintMode = TradePrintMode.ANALYSIS,
+    val portfolioId: Long? = null,
 )
 
 @Composable
@@ -43,6 +44,7 @@ internal fun TradePrintDialog(
     repository: MarketDataRepository,
     settingsRepository: SettingsRepository,
     overlapVolume: Boolean,
+    portfolioPositions: suspend (Long) -> List<ClosedPosition>,
     onClose: () -> Unit,
 ) {
     var positions by remember(request) { mutableStateOf(request.positions) }
@@ -55,7 +57,7 @@ internal fun TradePrintDialog(
     } else if (positions.isNotEmpty()) {
         TradePrintPreview(
             positions, { position -> positions = positions.filter { it != position } },
-            request, repository, settingsRepository, overlapVolume, onClose,
+            request, repository, settingsRepository, overlapVolume, portfolioPositions, onClose,
         )
     }
 }
@@ -115,6 +117,7 @@ private fun TradePrintPreview(
     repository: MarketDataRepository,
     settingsRepository: SettingsRepository,
     overlapVolume: Boolean,
+    portfolioPositions: suspend (Long) -> List<ClosedPosition>,
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -126,6 +129,7 @@ private fun TradePrintPreview(
     var defaultLayout by remember(request) { mutableStateOf(PrintLayout(DEFAULT_BATCH_TRADES_PER_PAGE, 1).takeIf { batch }) }
     var pageIndex by remember { mutableStateOf(0) }
     var pending by remember { mutableStateOf<PreparedTradePrint?>(null) }
+    var printerPageCount by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var savedPdf by remember { mutableStateOf(false) }
@@ -138,6 +142,9 @@ private fun TradePrintPreview(
         else -> null
     }
     val style = preferences.style
+    val grouped = preferences.grouped
+    val useGrouped = batch && grouped.enabled
+    val margins = pending?.margins ?: PrintMargins(mmToPoints(style.marginMm))
 
     fun savePreferences(updated: TradePrintPreferences) {
         settingsRepository.saveTradePrintPreferences(updated)
@@ -152,6 +159,11 @@ private fun TradePrintPreview(
         savePreferences(preferences.copy(style = updated))
     }
 
+    fun saveGrouped(updated: GroupedPrintPreferences) {
+        savePreferences(preferences.copy(grouped = updated))
+        pageIndex = 0
+    }
+
     LaunchedEffect(request) {
         if (activeLayout == null) {
             defaultLayout = withContext(Dispatchers.IO) {
@@ -160,21 +172,45 @@ private fun TradePrintPreview(
         }
     }
 
-    val pages = key(positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
+    val pages = key(useGrouped, positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
         produceState<List<List<PrintChart>>?>(null) {
-            if (activeLayout != null) value = withContext(Dispatchers.IO) {
+            if (!useGrouped && activeLayout != null) value = withContext(Dispatchers.IO) {
                 loadPrintPages(positions, activeLayout, timeframe, source, panelTimeframes)
             }
         }.value
     }
-    val document = remember(activeLayout, pages, style, pending, overlapVolume) {
+    val portfolio = key(request, useGrouped, grouped.includeAll) {
+        produceState<Result<List<ClosedPosition>>?>(null) {
+            val id = request.portfolioId
+            value = if (useGrouped && grouped.includeAll && id != null) {
+                withContext(Dispatchers.IO) {
+                    try {
+                        Result.success(portfolioPositions(id))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            } else Result.success(emptyList())
+        }.value
+    }
+    val groupedDocument = key(useGrouped, positions, grouped, margins, portfolio) {
+        produceState<TradePrintDocument?>(null) {
+            if (useGrouped && portfolio != null) value = withContext(Dispatchers.IO) {
+                loadGroupedPrintDocument(positions, portfolio.getOrDefault(emptyList()), grouped, source, style, margins, overlapVolume)
+            }
+        }.value
+    }
+    val document = if (useGrouped) groupedDocument?.copy(style = style, overlapVolume = overlapVolume)
+    else remember(activeLayout, pages, style, margins, overlapVolume) {
         if (activeLayout == null || pages.isNullOrEmpty()) null
         else TradePrintDocument(
-            activeLayout, pages, style, pending?.margins ?: PrintMargins(mmToPoints(style.marginMm)), overlapVolume,
+            activeLayout, pages, style, margins, overlapVolume,
         )
     }
     LaunchedEffect(document) { savedPdf = false }
-    val pageCount = pages?.size ?: 0
+    val pageCount = document?.pages?.size ?: 0
     val visiblePage = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     val page = key(document, visiblePage) {
         produceState(PreviewPage()) {
@@ -195,9 +231,11 @@ private fun TradePrintPreview(
         savedPdf = false
         scope.launch {
             try {
-                val printer = pending ?: chooseTradePrinter(snapshot) ?: return@launch
-                if (pending == null && printer.margins != snapshot.margins) {
+                val prepared = pending?.takeIf { printerPageCount == snapshot.pages.size }
+                val printer = prepared ?: chooseTradePrinter(snapshot) ?: return@launch
+                if (printer.margins != snapshot.margins) {
                     pending = printer
+                    printerPageCount = snapshot.pages.size
                 } else {
                     printer.submit(snapshot)
                     onClose()
@@ -236,7 +274,8 @@ private fun TradePrintPreview(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Print preview", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    if (activeLayout != null) Text(if (activeLayout.landscape) "A4 landscape" else "A4 portrait")
+                    val orientation = if (useGrouped) grouped.orientation else activeLayout?.orientation
+                    orientation?.let { Text("A4 ${it.label.lowercase()}") }
                 }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
@@ -255,7 +294,35 @@ private fun TradePrintPreview(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val editable = !busy && pending == null
-                        if (activeLayout != null) {
+                        if (batch) PrintToggle("Group by symbol and day", useGrouped, editable) {
+                            saveGrouped(grouped.copy(enabled = it))
+                        }
+                        if (useGrouped) {
+                            if (request.portfolioId != null) {
+                                PrintToggle("Include all positions for each symbol and day", grouped.includeAll, editable) {
+                                    saveGrouped(grouped.copy(includeAll = it))
+                                }
+                            }
+                            if (portfolio?.isFailure == true) Text("Could not load all positions. Showing the selection.")
+                            PrintChoice("Orientation", grouped.orientation.label, PrintOrientation.entries, { it.label }, editable) {
+                                saveGrouped(grouped.copy(orientation = it))
+                            }
+                            PrintChoice("Candle spacing", grouped.spacing.label, CandleSpacing.entries, { it.label }, editable) {
+                                saveGrouped(grouped.copy(spacing = it))
+                            }
+                            Text("Timeframes", style = MaterialTheme.typography.titleSmall)
+                            for (tf in ChartTimeframe.entries.asReversed()) {
+                                val shown = tf in grouped.timeframes
+                                PrintToggle(tf.label, shown, editable && (!shown || grouped.timeframes.size > 1)) {
+                                    val timeframes = if (it) grouped.timeframes + tf else grouped.timeframes - tf
+                                    saveGrouped(grouped.copy(timeframes = timeframes))
+                                }
+                            }
+                            PrintToggle("Highlight detail ranges", grouped.highlightDetails, editable) {
+                                saveGrouped(grouped.copy(highlightDetails = it))
+                            }
+                            document?.groupedPages?.get(visiblePage)?.notices.orEmpty().forEach { Text(it) }
+                        } else if (activeLayout != null) {
                             val trades = activeLayout.perPage
                             val count = activeLayout.timeframesPerTrade
                             if (batch) {
@@ -309,7 +376,7 @@ private fun TradePrintPreview(
                         PrintToggle("Show P&L", style.showPnl, editable) { saveStyle(style.copy(showPnl = it)) }
                         PrintToggle("Show entry/exit markers", style.showMarkers, editable) { saveStyle(style.copy(showMarkers = it)) }
 
-                        val charts = pages?.getOrNull(visiblePage).orEmpty()
+                        val charts = if (useGrouped) emptyList() else pages?.getOrNull(visiblePage).orEmpty()
                         val missing = charts.filter { it.unavailable != null }
                         if (activeLayout?.perPage == 1 && editable &&
                             missing.any { it.timeframe == ChartTimeframe.TEN_SEC } &&

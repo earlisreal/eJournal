@@ -100,6 +100,7 @@ internal data class PrintChart(
     val bars: List<Bar> = emptyList(),
     val window: BarWindow = BarWindow(0, 0),
     val unavailable: String? = null,
+    val groupMarkers: List<GroupedFillMarker> = emptyList(),
 ) {
     val intraday get() = timeframe != ChartTimeframe.DAILY && timeframe != ChartTimeframe.WEEKLY
 }
@@ -110,10 +111,11 @@ internal data class TradePrintDocument(
     val style: PrintStyle,
     val margins: PrintMargins = PrintMargins(mmToPoints(style.marginMm)),
     val overlapVolume: Boolean = false,
+    val groupedPages: Map<Int, GroupedPrintPage> = emptyMap(),
 ) {
     val printable get() = pages.any { page -> page.any { it.bars.isNotEmpty() } }
 
-    private val printableArea get() = Rect(margins.left, margins.top, layout.width - margins.right, layout.height - margins.bottom)
+    val printableArea get() = Rect(margins.left, margins.top, layout.width - margins.right, layout.height - margins.bottom)
 
     private val gap = mmToPoints(3)
     private val headerHeight = 32f

@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import io.github.earlisreal.wickplot.BarWindow
-import io.github.earlisreal.wickplot.CandlestickCanvasChart
 import io.github.earlisreal.wickplot.ChartAppearance
 import io.github.earlisreal.wickplot.LineOverlay
 import io.github.earlisreal.wickplot.LinePoint
@@ -26,13 +25,14 @@ import io.earlisreal.ejournal.ui.viewmodel.AnalysisPane
  * chart. The adapter supplies eJournal's chart appearance and review data to wickplot.
  */
 @Composable
-fun CandlestickCanvasChart(
+internal fun CandlestickCanvasChart(
     pane: AnalysisPane,
     position: ClosedPosition?,
     vwapEnabled: Boolean,
     overlapVolume: Boolean,
     initialWindow: BarWindow,
     modifier: Modifier = Modifier,
+    onWindow: (BarWindow) -> Unit,
 ) {
     val bars = pane.chartData?.bars ?: emptyList()
     val tf = pane.timeframe
@@ -63,7 +63,7 @@ fun CandlestickCanvasChart(
         sessionBackgroundBands(bars, market, intraday, colors.background)
     }
     val title = "${position?.symbol ?: ""} · ${tf.label}"
-    CandlestickCanvasChart(
+    AnalysisCandleCanvas(
         bars = bars,
         markers = markers,
         title = title,
@@ -74,6 +74,7 @@ fun CandlestickCanvasChart(
         initialWindow = initialWindow,
         backgroundBands = backgroundBands,
         appearance = appearance,
+        onWindow = onWindow,
     )
 }
 
@@ -98,14 +99,17 @@ internal fun markerFor(tx: Transaction, bars: List<Bar>, timeframe: ChartTimefra
 }
 
 /** Anchor each VWAP point to its bar by timestamp so the line tracks the candles. */
-private fun vwapFor(bars: List<Bar>, vwap: List<VwapPoint>): List<LinePoint> {
+internal fun vwapFor(
+    bars: List<Bar>, vwap: List<VwapPoint>, from: Int = 0, endExclusive: Int = bars.size,
+): List<LinePoint> {
     if (bars.isEmpty() || vwap.isEmpty()) return emptyList()
-    val indices = buildMap {
-        bars.forEachIndexed { index, bar ->
-            if (bar.timestamp !in this) put(bar.timestamp, index)
+    var point = vwap.binarySearchBy(bars[from].timestamp) { it.timestamp }.let { if (it < 0) -it - 1 else it }
+    return buildList {
+        for (index in from until endExclusive) {
+            val timestamp = bars[index].timestamp
+            while (point < vwap.size && vwap[point].timestamp < timestamp) point++
+            if (point == vwap.size) break
+            if (vwap[point].timestamp == timestamp) add(LinePoint(barIndex = index, value = vwap[point++].value))
         }
-    }
-    return vwap.mapNotNull { p ->
-        indices[p.timestamp]?.let { LinePoint(barIndex = it, value = p.value) }
     }
 }

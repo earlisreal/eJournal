@@ -1,5 +1,14 @@
 package io.earlisreal.ejournal.ui.printing
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import io.earlisreal.ejournal.data.repository.BarCoverage
 import io.earlisreal.ejournal.data.repository.MarketDataRepository
 import io.earlisreal.ejournal.domain.analytics.unambiguousEasternInstant
@@ -31,6 +40,30 @@ import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 
 class TradePrintingTest {
+    @Test fun previewFramesDuplicateChartsIndependentlyAndCanUndoAndReset() = runBlocking {
+        val position = dayPosition(1, 10, 0, holdMinutes = 5)
+        val layout = PrintLayout(1, 2)
+        val source = PositionChartData(ChartRepository(fullDay = true))
+        val document = TradePrintDocument(layout, loadPrintPages(
+            listOf(position), layout, null, source, List(2) { ChartTimeframe.ONE_MIN },
+        ), PrintStyle())
+        val first = document.chartKeys()[0][0]
+        val original = document.pages[0][0].window
+        val cropped = original.copy(startIndex = original.startIndex + 36, visibleBars = 24)
+        val edit = PrintChartEdit(window = cropped, volume = PrintVolume.HIDDEN)
+        val session = PrintPreviewEdits().withChart(first, edit)
+        assertEquals(listOf(cropped, original), session.document(document).pages.single().map { it.window })
+        assertEquals(1, session.document(document).pages[0][0].croppedFills(document.pages[0][0], document.style))
+        assertEquals(0, session.document(document).pages[0][0].croppedFills(
+            document.pages[0][0], document.style.copy(showMarkers = false),
+        ))
+        assertEquals(document, session.undo().document(document))
+        assertEquals(session.document(document), session.undo().redo().document(document))
+        val reset = session.withChart(first, edit.copy(window = null, price = null)).document(document)
+        assertEquals(original, reset.pages[0][0].window)
+        assertEquals(PrintVolume.HIDDEN, reset.pages[0][0].volume)
+    }
+
     @Test fun individualPrintGivesTheSetupThirtyFiveBarsAndTheExitTwenty() = runBlocking {
         val position = dayPosition(1, 10, 0, holdMinutes = 5)
         val chart = loadPrintPages(listOf(position), PrintLayout(1, 1), ChartTimeframe.ONE_MIN,
@@ -51,6 +84,157 @@ class TradePrintingTest {
         assertEquals(LocalDateTime(2026, 10, 12, 4, 37), charts[0].endTime)
         assertEquals(37, charts[0].window.visibleBars)
         assertEquals(LocalDateTime(2026, 10, 9, 17, 5), charts[1].startTime)
+    }
+
+    @Test fun changingOneDuplicateTimeframeKeepsTheOtherChartsOwnEdits() = runBlocking {
+        val position = dayPosition(1, 10, 0)
+        val layout = PrintLayout(1, 2)
+        val source = PositionChartData(ChartRepository(fullDay = true))
+        suspend fun sheets(first: ChartTimeframe) = TradePrintDocument(layout, loadPrintPages(
+            listOf(position), layout, null, source, listOf(first, ChartTimeframe.ONE_MIN),
+        ), PrintStyle())
+        val previous = sheets(ChartTimeframe.ONE_MIN)
+        val replacement = sheets(ChartTimeframe.FIVE_MIN)
+        val keys = previous.chartKeys()
+        val matches = matchPrintCharts(previous, keys, replacement, replacement.chartKeys())
+        assertFalse(keys[0][0] in matches)
+        val history = PrintPreviewEdits()
+            .withChart(keys[0][0], PrintChartEdit(volume = PrintVolume.HIDDEN))
+            .withChart(keys[0][1], PrintChartEdit(volume = PrintVolume.OVERLAP))
+        val edited = history.retain(matches).document(replacement).pages.single()
+        assertNull(edited[0].volume)
+        assertEquals(PrintVolume.OVERLAP, edited[1].volume)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun desktopWheelAndDragEditOnlyTheChartUnderThePointer() = runBlocking {
+        val position = dayPosition(1, 10, 0)
+        val layout = PrintLayout(1, 2)
+        val original = TradePrintDocument(layout, loadPrintPages(
+            listOf(position), layout, null, PositionChartData(ChartRepository(fullDay = true)),
+            List(2) { ChartTimeframe.ONE_MIN },
+        ), PrintStyle())
+        val keys = original.chartKeys().single()
+        val history = mutableStateOf(PrintPreviewEdits())
+        val selected = mutableStateOf<Int?>(null)
+        val enlarged = mutableStateOf<Int?>(null)
+        val frame = mutableStateOf<Pair<Int, PrintChartFraming>?>(null)
+        val scene = ImageComposeScene(800, 900) {
+            val edited = history.value.document(original)
+            val shown = frame.value?.let { (index, framing) -> edited.withFraming(0, index, framing) } ?: edited
+            PrintPreviewSurface(
+                shown, 0, selected.value, enlarged.value, true,
+                onSelect = { selected.value = it },
+                onZoom = { index, factor, anchor ->
+                    val chart = history.value.document(original).pages[0][index]
+                    val window = chart.window.zoomForPrint(factor, anchor, chart.bars.size, wheelStep = true)
+                    history.value = history.value.withChart(keys[index], PrintChartEdit(window = window))
+                },
+                onDrag = { index, framing -> frame.value = index to framing },
+                onDragEnd = { apply ->
+                    frame.value?.takeIf { apply }?.let { (index, framing) ->
+                        history.value = history.value.withChart(keys[index], PrintChartEdit(framing.window, framing.price))
+                    }
+                    frame.value = null
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        fun render() { scene.render().close() }
+        fun mouse(type: PointerEventType, at: Offset, button: PointerButton? = null) =
+            scene.sendPointerEvent(type, at, type = PointerType.Mouse, button = button)
+        try {
+            render()
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(12f, 180f), Offset(0f, -1f), type = PointerType.Mouse)
+            assertEquals(original, history.value.document(original))
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(270f, 180f), Offset(0f, -1f), type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(270f, 180f), Offset(0f, -1f), type = PointerType.Mouse)
+            render()
+            val zoomed = history.value.document(original).pages.single()
+            assertEquals(0, selected.value)
+            assertEquals(45, zoomed[0].window.visibleBars)
+            assertEquals(original.pages[0][1], zoomed[1])
+
+            enlarged.value = 1
+            render()
+            val start = Offset(270f, 385f)
+            mouse(PointerEventType.Move, start)
+            mouse(PointerEventType.Press, start, PointerButton.Primary)
+            mouse(PointerEventType.Move, start + Offset(36f, 24f))
+            mouse(PointerEventType.Move, start + Offset(100f, 50f))
+            mouse(PointerEventType.Release, start + Offset(100f, 50f), PointerButton.Primary)
+            render()
+            val panned = history.value.document(original).pages.single()
+            assertEquals(1, selected.value)
+            assertTrue(panned[1].window.startIndex < zoomed[1].window.startIndex)
+            assertNotNull(panned[1].price)
+            assertEquals(zoomed[0], panned[0])
+            assertEquals(zoomed, history.value.undo().document(original).pages.single())
+
+            val axis = Offset(790f, 445f)
+            mouse(PointerEventType.Move, axis)
+            mouse(PointerEventType.Press, axis, PointerButton.Primary)
+            mouse(PointerEventType.Move, axis - Offset(65f, 50f))
+            mouse(PointerEventType.Release, axis - Offset(65f, 50f), PointerButton.Primary)
+            render()
+            val scaled = history.value.document(original).pages.single()[1]
+            assertEquals(panned[1].window, scaled.window)
+            assertTrue(checkNotNull(scaled.price).span < checkNotNull(panned[1].price).span)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun fittingEditedGroupedSheetsKeepsIndependentOverviewsAndUsesTheReviewedGeometry() = runBlocking {
+        val positions = listOf(9, 10, 11, 12, 15).mapIndexed { index, hour -> dayPosition(index * 2L + 1, hour, 40) }
+        val initial = grouped(positions, options = GroupedPrintPreferences(spacing = CandleSpacing.EXTRA_LARGE))
+        val keys = initial.chartKeys()
+        val first = initial.pages[0][0]
+        val shifted = first.window.copy(startIndex = first.window.startIndex + 2, visibleBars = 20)
+        val price = PrintPriceRange(10.55, 10.65)
+        val edited = PrintPreviewEdits().withChart(
+            keys[0][0], PrintChartEdit(window = shifted, price = price, vwap = true, volume = PrintVolume.HIDDEN),
+        ).document(initial)
+        assertEquals(shifted, edited.groupedPages.getValue(0).rows[0][0].window)
+        assertEquals(first.window, edited.pages[1][0].window)
+        assertEquals(price, edited.pages[0][0].price)
+        assertEquals(first.vwap, edited.pages[0][0].vwap)
+        val surviving = initial.copy(pages = initial.pages.take(1), groupedPages = initial.groupedPages.filterKeys { it == 0 })
+        val matches = matchPrintCharts(initial, keys, surviving, surviving.chartKeys())
+        assertEquals(surviving.chartKeys()[0][0], matches[keys[0][0]]?.key)
+        assertTrue(keys[1][0] !in matches)
+        val reviewed = edited.copy(printerMargins = PrintMargins(55f, 38f, 43f, 49f))
+        assertEquals(edited.pages, reviewed.pages)
+        assertTrue(reviewed.pageFit().scale < 1f)
+        val preview = renderTradePage(reviewed, 0, 72)
+        val printer = BufferedImage(preview.width, preview.height, BufferedImage.TYPE_INT_RGB)
+        val format = a4Format(landscape = true).apply {
+            paper = paper.apply { setImageableArea(38.0, 43.0, width - 87.0, height - 98.0) }
+        }
+        val graphics = printer.createGraphics()
+        try {
+            graphics.color = java.awt.Color.WHITE
+            graphics.fillRect(0, 0, printer.width, printer.height)
+            assertEquals(Printable.PAGE_EXISTS, TradePrintable(reviewed).print(graphics, format, 0))
+        } finally {
+            graphics.dispose()
+        }
+        val pdf = Files.createTempFile("ejournal-edited-group", ".pdf")
+        try {
+            writeTradeChartsPdf(reviewed, pdf)
+            Loader.loadPDF(pdf.toFile()).use {
+                assertEquals(initial.pages.size, it.numberOfPages)
+                val saved = org.apache.pdfbox.rendering.PDFRenderer(it).renderImageWithDPI(0, 72f)
+                assertTrue(kotlin.math.abs(preview.width - saved.width) <= 1)
+                assertTrue(kotlin.math.abs(preview.height - saved.height) <= 1)
+                for (image in listOf(preview, printer, saved)) {
+                    assertEquals(-1, image.getRGB(30, 30))
+                    assertTrue(image.getRGB(55, 38, 200, 150, null, 0, 200).any { it != -1 })
+                }
+            }
+        } finally {
+            Files.deleteIfExists(pdf)
+        }
     }
 
     @Test fun groupedChartsUseAnalysisContextAndEverySelectedFill() = runBlocking {

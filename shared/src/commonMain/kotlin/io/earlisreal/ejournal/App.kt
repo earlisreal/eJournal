@@ -204,7 +204,9 @@ fun App(
                 sourceDestination = nav.analysisSource,
                 onBack = nav.onBackFromAnalysis,
                 onTagDeleted = nav.onTagDeleted,
-                onPrint = { position, timeframe -> tradePrint = TradePrintRequest(listOf(position), timeframe) },
+                onPrint = { position, timeframe, views ->
+                    tradePrint = TradePrintRequest(listOf(position), timeframe, analysisViews = views)
+                },
             )
             Destination.SETTINGS -> SettingsScreen(
                 themeMode = nav.themeMode,

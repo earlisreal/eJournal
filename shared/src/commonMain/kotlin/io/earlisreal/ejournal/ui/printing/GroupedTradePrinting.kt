@@ -7,6 +7,7 @@ import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.BarAggregator
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.PositionChartData
+import io.earlisreal.ejournal.domain.marketdata.VwapPoint
 import io.earlisreal.ejournal.domain.marketdata.containingBar
 import io.earlisreal.ejournal.domain.marketdata.coversTenSecondFills
 import io.earlisreal.ejournal.domain.model.ClosedPosition
@@ -133,6 +134,7 @@ internal suspend fun loadGroupedPrintDocument(
 private data class ChartSeries(
     val timeframe: ChartTimeframe,
     val bars: List<Bar>,
+    val vwap: List<VwapPoint>,
     val positions: List<ClosedPosition>,
 ) {
     fun frame(entry: LocalDateTime, exit: LocalDateTime): IntRange {
@@ -141,7 +143,7 @@ private data class ChartSeries(
     }
 
     fun chart(range: IntRange, markers: List<GroupedFillMarker>): PrintChart = PrintChart(
-        positions.first(), timeframe, bars, BarWindow(range.first, range.barCount), groupMarkers = markers,
+        positions.first(), timeframe, bars, BarWindow(range.first, range.barCount), groupMarkers = markers, vwap = vwap,
     )
 }
 
@@ -161,9 +163,9 @@ private suspend fun planGroup(
         coroutineContext.ensureActive()
         return try {
             val raw = source.bars(first, timeframe)
-            val bars = if (raw.any { it.timestamp.date == first.entryDatetime.date }) {
-                BarAggregator.aggregate(raw, timeframe).bars
-            } else emptyList()
+            val aggregated = raw.takeIf { bars -> bars.any { it.timestamp.date == first.entryDatetime.date } }
+                ?.let { BarAggregator.aggregate(it, timeframe) }
+            val bars = aggregated?.bars.orEmpty()
             val covered = mutableListOf<ClosedPosition>()
             var incomplete = 0
             for (position in positions) {
@@ -181,7 +183,7 @@ private suspend fun planGroup(
                 notices += if (covered.isEmpty()) "${timeframe.label} data unavailable"
                     else "${timeframe.label} data missing for $incomplete of ${positions.size} positions"
             }
-            if (covered.isEmpty()) null else ChartSeries(timeframe, bars, covered)
+            if (covered.isEmpty()) null else ChartSeries(timeframe, bars, aggregated?.vwap.orEmpty(), covered)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

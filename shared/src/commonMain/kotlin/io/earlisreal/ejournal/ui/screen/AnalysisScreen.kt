@@ -78,6 +78,7 @@ import io.earlisreal.ejournal.ui.components.formatPriceDifference
 import io.earlisreal.ejournal.ui.components.longDate
 import io.earlisreal.ejournal.ui.components.signedMoney
 import io.earlisreal.ejournal.ui.shell.Destination
+import io.earlisreal.ejournal.ui.printing.AnalysisPrintView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -91,7 +92,7 @@ import io.earlisreal.ejournal.ui.viewmodel.AnalysisViewModel
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun AnalysisScreen(
+internal fun AnalysisScreen(
     positions: List<ClosedPosition>,
     initialIndex: Int,
     marketDataRepository: MarketDataRepository,
@@ -106,11 +107,12 @@ fun AnalysisScreen(
     sourceDestination: Destination? = null,
     onBack: (() -> Unit)? = null,
     onTagDeleted: (Long) -> Unit = {},
-    onPrint: ((ClosedPosition, ChartTimeframe) -> Unit)? = null,
+    onPrint: ((ClosedPosition, ChartTimeframe, List<AnalysisPrintView>) -> Unit)? = null,
     overlapVolume: Boolean = false,
 ) {
     val vm = viewModel { AnalysisViewModel(marketDataRepository, settingsRepository) }
     val state by vm.state.collectAsState()
+    val printViews = remember(state.positionVersion) { mutableMapOf<Int, AnalysisPrintView>() }
 
     LaunchedEffect(positions, initialIndex) { vm.init(positions, initialIndex, isDarkTheme) }
     LaunchedEffect(isDarkTheme) { vm.updateTheme(isDarkTheme) }
@@ -338,11 +340,19 @@ fun AnalysisScreen(
                     onFocusToggle = { navigateWithNote { focusCharts = !focusCharts } },
                     onVwapToggle = vm::toggleVwap,
                     onPrint = if (position != null && onPrint != null && firstPane != null && !firstPane.resolvingTimeframe) {
-                        { onPrint(position, firstPane.timeframe) }
+                        {
+                            val views = state.panes.mapIndexedNotNull { index, pane ->
+                                printViews[index]?.takeIf {
+                                    !pane.loading && !pane.resolvingTimeframe && it.interval.timeframe == pane.timeframe
+                                }
+                            }
+                            onPrint(position, firstPane.timeframe, views)
+                        }
                     } else null,
                 )
                 AnalysisChartGrid(
                     overlapVolume = overlapVolume,
+                    printViews = printViews,
                     state = state,
                     isDay = isDay,
                     onTimeframeChange = vm::selectTimeframe,

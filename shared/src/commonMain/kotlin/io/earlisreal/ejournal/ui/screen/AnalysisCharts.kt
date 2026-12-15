@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,6 +41,8 @@ import io.earlisreal.ejournal.ui.chart.canvas.CandlestickCanvasChart
 import io.earlisreal.ejournal.ui.chart.positionChartWindow
 import io.earlisreal.ejournal.ui.components.AppTextButton
 import io.earlisreal.ejournal.ui.components.LoadingIndicator
+import io.earlisreal.ejournal.ui.printing.AnalysisPrintView
+import io.earlisreal.ejournal.ui.printing.PrintChartInterval
 import io.earlisreal.ejournal.ui.theme.AppTheme
 import io.earlisreal.ejournal.ui.theme.Spacing
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisLayout
@@ -121,6 +124,7 @@ internal fun AnalysisChartGrid(
     isDay: Boolean,
     onTimeframeChange: (ChartTimeframe?, Int) -> Unit,
     overlapVolume: Boolean,
+    printViews: MutableMap<Int, AnalysisPrintView>,
     modifier: Modifier = Modifier,
 ) {
     val cells = state.layout.cells
@@ -130,7 +134,7 @@ internal fun AnalysisChartGrid(
         content = {
             state.panes.forEachIndexed { index, pane ->
                 key(index) {
-                    ChartPane(state, pane, index, isDay, overlapVolume) { onTimeframeChange(it, index) }
+                    ChartPane(state, pane, index, isDay, overlapVolume, printViews) { onTimeframeChange(it, index) }
                 }
             }
         },
@@ -160,6 +164,7 @@ private fun ChartPane(
     index: Int,
     isDay: Boolean,
     overlapVolume: Boolean,
+    printViews: MutableMap<Int, AnalysisPrintView>,
     onTimeframeChange: (ChartTimeframe?) -> Unit,
 ) {
     var resetVersion by remember { mutableIntStateOf(0) }
@@ -220,9 +225,18 @@ private fun ChartPane(
                     )
                 }
                 else -> key(state.positionVersion, pane.timeframe, resetVersion) {
+                    DisposableEffect(printViews, index) {
+                        onDispose { printViews.remove(index) }
+                    }
                     CandlestickCanvasChart(
                         pane, position, state.vwapEnabled, overlapVolume, initialWindow, Modifier.fillMaxSize(),
-                    )
+                    ) { window ->
+                        printViews[index] = AnalysisPrintView(index + 1, PrintChartInterval(
+                            pane.timeframe,
+                            bars?.getOrNull(window.startIndex)?.timestamp,
+                            bars?.getOrNull(window.startIndex + window.visibleBars - 1)?.timestamp,
+                        ))
+                    }
                 }
             }
         }

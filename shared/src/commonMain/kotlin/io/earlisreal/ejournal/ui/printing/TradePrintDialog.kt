@@ -1,6 +1,5 @@
 package io.earlisreal.ejournal.ui.printing
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,8 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -36,6 +33,7 @@ internal data class TradePrintRequest(
     val activeTimeframe: ChartTimeframe? = null,
     val mode: TradePrintMode = TradePrintMode.ANALYSIS,
     val portfolioId: Long? = null,
+    val analysisViews: List<AnalysisPrintView> = emptyList(),
 )
 
 @Composable
@@ -56,7 +54,7 @@ internal fun TradePrintDialog(
         }
     } else if (positions.isNotEmpty()) {
         TradePrintPreview(
-            positions, { position -> positions = positions.filter { it != position } },
+            positions,
             request, repository, settingsRepository, overlapVolume, portfolioPositions, onClose,
         )
     }
@@ -66,9 +64,14 @@ internal fun TradePrintDialog(
 private fun TradePrintSelection(
     positions: List<ClosedPosition>,
     onClose: () -> Unit,
+    initial: List<ClosedPosition> = emptyList(),
+    action: String = "Preview",
     onPreview: (List<ClosedPosition>) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var selected by remember(positions, initial) {
+        val selectedPositions = initial.toSet()
+        mutableStateOf(positions.indices.filter { positions[it] in selectedPositions }.toSet())
+    }
     Dialog(onDismissRequest = onClose) {
         Surface(shape = MaterialTheme.shapes.large, tonalElevation = 3.dp) {
             Column(Modifier.width(475.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,7 +102,7 @@ private fun TradePrintSelection(
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onClose) { Text("Cancel") }
                     Button(enabled = selected.isNotEmpty(), onClick = { onPreview(positions.filterIndexed { index, _ -> index in selected }) }) {
-                        Text("Preview")
+                        Text(action)
                     }
                 }
             }
@@ -107,12 +110,24 @@ private fun TradePrintSelection(
     }
 }
 
-private data class PreviewPage(val image: ImageBitmap? = null, val failed: Boolean = false)
+private data class LoadedPrint(
+    val document: TradePrintDocument,
+    val portfolioFailed: Boolean = false,
+) {
+    val keys = document.chartKeys()
+}
+
+private data class PrintLayoutChange(
+    val positions: List<ClosedPosition>,
+    val preferences: TradePrintPreferences,
+    val loaded: LoadedPrint,
+    val matches: Map<PrintChartKey, PrintChartMatch>,
+    val lost: Int,
+)
 
 @Composable
 private fun TradePrintPreview(
-    positions: List<ClosedPosition>,
-    onRemove: (ClosedPosition) -> Unit,
+    initialPositions: List<ClosedPosition>,
     request: TradePrintRequest,
     repository: MarketDataRepository,
     settingsRepository: SettingsRepository,
@@ -126,119 +141,187 @@ private fun TradePrintPreview(
     var preferences by remember(request, settingsRepository) {
         mutableStateOf(settingsRepository.loadTradePrintPreferences())
     }
+    var positions by remember(request) { mutableStateOf(initialPositions) }
     var defaultLayout by remember(request) { mutableStateOf(PrintLayout(DEFAULT_BATCH_TRADES_PER_PAGE, 1).takeIf { batch }) }
-    var pageIndex by remember { mutableStateOf(0) }
+    var loaded by remember(request) { mutableStateOf<LoadedPrint?>(null) }
+    var proposedLayout by remember { mutableStateOf<PrintLayoutChange?>(null) }
+    var selectingPositions by remember { mutableStateOf(false) }
+    var history by remember(request) { mutableStateOf(PrintPreviewEdits()) }
+    var draft by remember { mutableStateOf<Pair<PrintChartKey, PrintChartEdit>?>(null) }
+    var selectedKey by remember { mutableStateOf<PrintChartKey?>(null) }
+    var enlarged by remember { mutableStateOf(false) }
+    var pageIndex by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<PreparedTradePrint?>(null) }
-    var printerPageCount by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var savedPdf by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
     val mode = preferences.mode(batch)
     val activeLayout = mode.layoutFor(defaultLayout)
     val timeframe = mode.timeframeFor(request.activeTimeframe)
-    val panelTimeframes = when (activeLayout?.timeframesPerTrade) {
-        2 -> mode.dualTimeframes ?: if (batch) batchDualTimeframes else analysisDualTimeframes
-        4 -> mode.panelTimeframes ?: PrintTimeframePreset.EXECUTION.timeframes
-        else -> null
-    }
+    val panelTimeframes = mode.timeframesFor(activeLayout, batch)
     val style = preferences.style
     val grouped = preferences.grouped
     val useGrouped = batch && grouped.enabled
-    val margins = pending?.margins ?: PrintMargins(mmToPoints(style.marginMm))
+    val base = loaded
+    val choices = history.choices
+    val committed = remember(base, choices, style, grouped.highlightDetails, pending) {
+        base?.let {
+            it.edited(choices, preferences, pending)
+        }
+    }
+    val pageCount = committed?.pages?.size ?: 0
+    val visiblePage = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+    val sheetKeys = base?.keys?.getOrNull(visiblePage).orEmpty()
+    val document = remember(committed, visiblePage, draft) {
+        val frame = draft
+        val index = sheetKeys.indexOf(frame?.first)
+        if (committed == null || frame == null || index < 0) committed else {
+            val window = frame.second.window ?: checkNotNull(base).document.pages[visiblePage][index].window
+            committed.withFraming(visiblePage, index, PrintChartFraming(window, frame.second.price))
+        }
+    }
+    val sheetCharts = document?.pages?.getOrNull(visiblePage).orEmpty()
+    val selected = sheetKeys.indexOf(selectedKey).takeIf { it >= 0 && sheetCharts[it].unavailable == null }
+        ?: sheetCharts.indexOfFirst { it.unavailable == null }.takeIf { it >= 0 }
+    val editable = !busy && pending == null && proposedLayout == null
+    val controlsEnabled = editable && draft == null
+    val canOutput = !busy && proposedLayout == null && draft == null && document?.printable == true
+
+    suspend fun load(selection: List<ClosedPosition>, options: TradePrintPreferences): LoadedPrint =
+        withContext(Dispatchers.IO) {
+            val margins = PrintMargins(mmToPoints(options.style.marginMm))
+            if (batch && options.grouped.enabled) {
+                val id = request.portfolioId
+                var failed = false
+                val portfolio = if (options.grouped.includeAll && id != null) {
+                    try {
+                        portfolioPositions(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                        emptyList()
+                    }
+                } else emptyList()
+                LoadedPrint(loadGroupedPrintDocument(
+                    selection, portfolio, options.grouped, source, options.style, margins, overlapVolume,
+                ), failed)
+            } else {
+                val selectedMode = options.mode(batch)
+                val layout = checkNotNull(selectedMode.layoutFor(defaultLayout))
+                val pages = loadPrintPages(
+                    selection, layout, selectedMode.timeframeFor(request.activeTimeframe),
+                    source, selectedMode.timeframesFor(layout, batch),
+                )
+                LoadedPrint(TradePrintDocument(layout, pages, options.style, margins, overlapVolume))
+            }
+        }
 
     fun savePreferences(updated: TradePrintPreferences) {
         settingsRepository.saveTradePrintPreferences(updated)
         preferences = updated
     }
 
-    fun saveMode(updated: PrintModePreferences) {
-        savePreferences(preferences.withMode(batch, updated))
+    fun applyLayout(change: PrintLayoutChange) {
+        val keys = change.loaded.keys
+        val previous = selected?.let(sheetKeys::get)?.let(change.matches::get)?.key
+        val nextPage = keys.indexOfFirst { previous in it }
+        savePreferences(change.preferences)
+        history = history.retain(change.matches)
+        selectedKey = previous
+        positions = change.positions
+        loaded = change.loaded
+        pageIndex = if (nextPage >= 0) nextPage else visiblePage
+        enlarged = false
+        draft = null
+        message = null
+        proposedLayout = null
     }
 
-    fun saveStyle(updated: PrintStyle) {
-        savePreferences(preferences.copy(style = updated))
-    }
-
-    fun saveGrouped(updated: GroupedPrintPreferences) {
-        savePreferences(preferences.copy(grouped = updated))
-        pageIndex = 0
-    }
-
-    LaunchedEffect(request) {
-        if (activeLayout == null) {
-            defaultLayout = withContext(Dispatchers.IO) {
-                defaultAnalysisPrintLayout(positions.first(), source, mode.dualTimeframes)
+    fun proposeLayout(updated: TradePrintPreferences, selection: List<ClosedPosition> = positions) {
+        if (!controlsEnabled || updated == preferences && selection == positions) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val next = load(selection, updated)
+                val matches = base?.let { matchPrintCharts(it.document, it.keys, next.document, next.keys) }.orEmpty()
+                val lost = history.choices.charts.count { (key, edit) -> matches[key]?.reframe(edit) == null }
+                val change = PrintLayoutChange(selection, updated, next, matches, lost)
+                if (change.lost > 0) proposedLayout = change else applyLayout(change)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Could not change the print layout."
+            } finally {
+                busy = false
             }
         }
     }
 
-    val pages = key(useGrouped, positions, activeLayout?.perPage, activeLayout?.timeframesPerTrade, timeframe, panelTimeframes) {
-        produceState<List<List<PrintChart>>?>(null) {
-            if (!useGrouped && activeLayout != null) value = withContext(Dispatchers.IO) {
-                loadPrintPages(positions, activeLayout, timeframe, source, panelTimeframes)
-            }
-        }.value
+    fun saveMode(updated: PrintModePreferences) = proposeLayout(preferences.withMode(batch, updated))
+
+    fun saveStyle(updated: PrintStyle) {
+        val options = preferences.copy(style = updated)
+        if (updated.marginMm != style.marginMm || updated.widerRightChart != style.widerRightChart) proposeLayout(options)
+        else savePreferences(options)
     }
-    val portfolio = key(request, useGrouped, grouped.includeAll) {
-        produceState<Result<List<ClosedPosition>>?>(null) {
-            val id = request.portfolioId
-            value = if (useGrouped && grouped.includeAll && id != null) {
-                withContext(Dispatchers.IO) {
-                    try {
-                        Result.success(portfolioPositions(id))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
+
+    fun saveGrouped(updated: GroupedPrintPreferences) {
+        val options = preferences.copy(grouped = updated)
+        if (updated.copy(highlightDetails = grouped.highlightDetails) == grouped) savePreferences(options)
+        else proposeLayout(options)
+    }
+
+    LaunchedEffect(request) {
+        busy = true
+        try {
+            if (activeLayout == null) {
+                defaultLayout = withContext(Dispatchers.IO) {
+                    defaultAnalysisPrintLayout(positions.first(), source, mode.dualTimeframes)
                 }
-            } else Result.success(emptyList())
-        }.value
-    }
-    val groupedDocument = key(useGrouped, positions, grouped, margins, portfolio) {
-        produceState<TradePrintDocument?>(null) {
-            if (useGrouped && portfolio != null) value = withContext(Dispatchers.IO) {
-                loadGroupedPrintDocument(positions, portfolio.getOrDefault(emptyList()), grouped, source, style, margins, overlapVolume)
             }
-        }.value
+            loaded = load(positions, preferences)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Could not open Print Preview."
+        } finally {
+            busy = false
+        }
     }
-    val document = if (useGrouped) groupedDocument?.copy(style = style, overlapVolume = overlapVolume)
-    else remember(activeLayout, pages, style, margins, overlapVolume) {
-        if (activeLayout == null || pages.isNullOrEmpty()) null
-        else TradePrintDocument(
-            activeLayout, pages, style, margins, overlapVolume,
-        )
+
+    fun updateChart(index: Int, update: (PrintChartEdit) -> PrintChartEdit) {
+        val key = sheetKeys.getOrNull(index) ?: return
+        val chart = base?.document?.pages?.getOrNull(visiblePage)?.getOrNull(index) ?: return
+        val edit = update(history.choices.charts[key] ?: PrintChartEdit())
+        history = history.withChart(key, edit.copy(window = edit.window?.takeUnless { it == chart.window }))
+        error = null
+        message = null
     }
-    LaunchedEffect(document) { savedPdf = false }
-    val pageCount = document?.pages?.size ?: 0
-    val visiblePage = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-    val page = key(document, visiblePage) {
-        produceState(PreviewPage()) {
-            if (document != null) value = try {
-                PreviewPage(renderPrintPreview(document, visiblePage))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                PreviewPage(failed = true)
-            }
-        }.value
+
+    fun outputDocument(): TradePrintDocument? {
+        val current = loaded ?: return null
+        if (draft != null) return null
+        return current.edited(history.choices, preferences, pending)
     }
 
     fun print() {
-        val snapshot = document ?: return
+        val snapshot = outputDocument() ?: return
         busy = true
         error = null
-        savedPdf = false
+        message = null
         scope.launch {
             try {
-                val prepared = pending?.takeIf { printerPageCount == snapshot.pages.size }
-                val printer = prepared ?: chooseTradePrinter(snapshot) ?: return@launch
-                if (printer.margins != snapshot.margins) {
+                val reviewed = pending
+                val printer = reviewed ?: chooseTradePrinter(snapshot) ?: return@launch
+                if (reviewed == null && printer.margins != snapshot.margins) {
                     pending = printer
-                    printerPageCount = snapshot.pages.size
+                    enlarged = false
                 } else {
                     printer.submit(snapshot)
-                    onClose()
+                    pending = null
+                    message = "Sent to printer."
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -252,13 +335,13 @@ private fun TradePrintPreview(
     }
 
     fun savePdf() {
-        val snapshot = document ?: return
+        val snapshot = outputDocument() ?: return
         busy = true
         error = null
-        savedPdf = false
+        message = null
         scope.launch {
             try {
-                savedPdf = saveTradeChartsPdf(snapshot)
+                if (saveTradeChartsPdf(snapshot)) message = "PDF saved."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -269,7 +352,15 @@ private fun TradePrintPreview(
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = {
+        if (!busy && proposedLayout == null) {
+            when {
+                pending != null -> pending = null
+                enlarged -> enlarged = false
+                else -> onClose()
+            }
+        }
+    }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.88f), shape = MaterialTheme.shapes.large, tonalElevation = 3.dp) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -282,18 +373,83 @@ private fun TradePrintPreview(
                         Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val image = page.image
-                        when {
-                            image != null -> Image(image, "Page ${visiblePage + 1} of $pageCount", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                            page.failed -> Text("Could not render the print preview.")
-                            else -> CircularProgressIndicator()
+                        if (document == null) {
+                            if (error == null) CircularProgressIndicator()
+                            else Text("Print Preview unavailable")
+                        } else {
+                            PrintPreviewSurface(
+                                document, visiblePage, selected, selected.takeIf { enlarged }, editable,
+                                onSelect = { selectedKey = sheetKeys[it] },
+                                onZoom = { index, factor, anchor ->
+                                    val original = checkNotNull(base).document.pages[visiblePage][index]
+                                    updateChart(index) { edit ->
+                                        val window = edit.window ?: original.window
+                                        edit.copy(window = window.zoomForPrint(factor, anchor, original.bars.size, wheelStep = true))
+                                    }
+                                },
+                                onDrag = { index, framing ->
+                                    val key = sheetKeys[index]
+                                    val original = base?.document?.pages?.get(visiblePage)?.get(index)?.window
+                                    val edit = history.choices.charts[key] ?: PrintChartEdit()
+                                    draft = key to edit.copy(
+                                        window = framing.window.takeUnless { it == original }, price = framing.price,
+                                    )
+                                },
+                                onDragEnd = { apply ->
+                                    if (apply) draft?.let { (key, edit) -> history = history.withChart(key, edit) }
+                                    draft = null
+                                    message = null
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                     }
                     Column(
                         Modifier.width(245.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        val editable = !busy && pending == null
+                        val editable = controlsEnabled
+                        if (selected != null && document != null) {
+                            val available = sheetCharts.indices.filter { sheetCharts[it].unavailable == null }
+                            if (available.size > 1 && !enlarged) {
+                                fun label(index: Int): String {
+                                    val candidate = sheetCharts[index]
+                                    return "${index + 1}. ${candidate.position.symbol} · ${candidate.timeframe.label}"
+                                }
+                                PrintChoice("Print Chart", label(selected), available, ::label, editable) {
+                                    selectedKey = sheetKeys[it]
+                                }
+                            }
+                            val chart = sheetCharts[selected]
+                            val edit = choices.charts[sheetKeys[selected]] ?: PrintChartEdit()
+                            val original = checkNotNull(base).document.pages[visiblePage][selected]
+                            PrintChartControls(
+                                chart, original, style, edit, editable, enlarged, history,
+                                request.analysisViews.filter { it.interval.timeframe == chart.timeframe },
+                                onEnlarge = { enlarged = !enlarged },
+                                onEdit = { updated -> updateChart(selected) { updated } },
+                                onUndo = { history = history.undo(); message = null },
+                                onRedo = { history = history.redo(); message = null },
+                                onAnalysisView = { view ->
+                                    val window = chart.windowFor(view.interval)
+                                    if (window == null) error = "The Analysis range is unavailable in this print chart."
+                                    else updateChart(selected) { it.copy(window = window, price = null) }
+                                },
+                            )
+                            HorizontalDivider()
+                        }
+                        Text("Page settings", style = MaterialTheme.typography.titleSmall)
+                        if (batch && request.positions.size > 1) {
+                            TextButton(enabled = editable, onClick = { selectingPositions = true }) { Text("Select positions…") }
+                        }
+                        PrintToggle("VWAP on intraday charts", choices.vwap, editable) {
+                            history = history.change(history.choices.copy(vwap = it))
+                        }
+                        val volumes = listOf(null) + PrintVolume.entries
+                        PrintChoice("Volume", choices.volume?.label ?: "Follow Settings", volumes,
+                            { it?.label ?: "Follow Settings" }, editable) {
+                            history = history.change(history.choices.copy(volume = it))
+                        }
                         if (batch) PrintToggle("Group by symbol and day", useGrouped, editable) {
                             saveGrouped(grouped.copy(enabled = it))
                         }
@@ -303,7 +459,7 @@ private fun TradePrintPreview(
                                     saveGrouped(grouped.copy(includeAll = it))
                                 }
                             }
-                            if (portfolio?.isFailure == true) Text("Could not load all positions. Showing the selection.")
+                            if (base?.portfolioFailed == true) Text("Could not load all positions. Showing the selection.")
                             PrintChoice("Orientation", grouped.orientation.label, PrintOrientation.entries, { it.label }, editable) {
                                 saveGrouped(grouped.copy(orientation = it))
                             }
@@ -328,7 +484,6 @@ private fun TradePrintPreview(
                             if (batch) {
                                 PrintChoice("Trades per page", trades.toString(), tradesPerPageOptions, Int::toString, editable) {
                                     saveMode(mode.withTradeCount(it, count))
-                                    pageIndex = 0
                                 }
                                 PrintChoice("Timeframes per trade", count.toString(), timeframeCountOptions(trades), Int::toString, editable) {
                                     saveMode(mode.withTradeCount(trades, it))
@@ -376,7 +531,7 @@ private fun TradePrintPreview(
                         PrintToggle("Show P&L", style.showPnl, editable) { saveStyle(style.copy(showPnl = it)) }
                         PrintToggle("Show entry/exit markers", style.showMarkers, editable) { saveStyle(style.copy(showMarkers = it)) }
 
-                        val charts = if (useGrouped) emptyList() else pages?.getOrNull(visiblePage).orEmpty()
+                        val charts = if (useGrouped) emptyList() else sheetCharts
                         val missing = charts.filter { it.unavailable != null }
                         if (activeLayout?.perPage == 1 && editable &&
                             missing.any { it.timeframe == ChartTimeframe.TEN_SEC } &&
@@ -386,34 +541,129 @@ private fun TradePrintPreview(
                         }) { Text("Use full-page 1m") }
                         if (batch && positions.size > 1) {
                             missing.map { it.position }.distinct().forEach { position ->
-                                TextButton(enabled = editable, onClick = { onRemove(position) }) {
+                                TextButton(enabled = editable, onClick = { proposeLayout(preferences, positions.filter { it != position }) }) {
                                     Text("Remove ${position.symbol} · ${position.entryDatetime.date}")
                                 }
                             }
                         }
                     }
                 }
-                if (pending != null) Text("The printer requires larger margins. Review the adjusted page before printing.")
+                if (pending != null) Text("The printer requires larger margins. Review the fitted sheets before printing.")
                 if (document != null && !document.printable) Text("There is no chart data to print for this selection.")
-                if (savedPdf) Text("PDF saved.")
+                message?.let { Text(it) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(enabled = !busy && visiblePage > 0, onClick = { pageIndex = visiblePage - 1 }) { Text("Previous") }
+                    TextButton(enabled = !busy && draft == null && visiblePage > 0, onClick = { pageIndex = visiblePage - 1; enlarged = false }) { Text("Previous") }
                     if (pageCount > 0) Text("Page ${visiblePage + 1} of $pageCount")
-                    TextButton(enabled = !busy && visiblePage + 1 < pageCount, onClick = { pageIndex = visiblePage + 1 }) { Text("Next") }
+                    TextButton(enabled = !busy && draft == null && visiblePage + 1 < pageCount, onClick = { pageIndex = visiblePage + 1; enlarged = false }) { Text("Next") }
                     Spacer(Modifier.weight(1f))
                     TextButton(enabled = !busy, onClick = { if (pending != null) pending = null else onClose() }) {
                         Text(if (pending == null) "Close" else "Cancel print")
                     }
-                    TextButton(enabled = !busy && pending == null && document?.printable == true && page.image != null, onClick = { savePdf() }) {
+                    TextButton(enabled = canOutput && pending == null, onClick = { savePdf() }) {
                         Text("Save PDF…")
                     }
-                    Button(enabled = !busy && document?.printable == true && page.image != null, onClick = { print() }) {
+                    Button(enabled = canOutput, onClick = { print() }) {
                         Text(if (busy) "Preparing…" else if (pending == null) "Print…" else "Print adjusted pages")
                     }
                 }
             }
         }
+    }
+    proposedLayout?.let { change ->
+        val count = change.lost
+        AlertDialog(
+            onDismissRequest = { proposedLayout = null },
+            title = { Text("Discard chart edits?") },
+            text = { Text(if (count == 1) "One edited chart has no match in the new layout."
+                else "$count edited charts have no match in the new layout.") },
+            confirmButton = { TextButton(onClick = { applyLayout(change) }) { Text("Change layout") } },
+            dismissButton = { TextButton(onClick = { proposedLayout = null }) { Text("Cancel") } },
+        )
+    }
+    if (selectingPositions) {
+        TradePrintSelection(request.positions, { selectingPositions = false }, positions, "Update preview") {
+            selectingPositions = false
+            proposeLayout(preferences, it)
+        }
+    }
+}
+
+private fun LoadedPrint.edited(
+    choices: PrintPreviewChoices, preferences: TradePrintPreferences, printer: PreparedTradePrint?,
+): TradePrintDocument {
+    val groups = document.groupedPages.mapValues { (_, page) ->
+        page.copy(highlightDetails = preferences.grouped.highlightDetails)
+    }
+    return document.copy(style = preferences.style, groupedPages = groups, printerMargins = printer?.margins)
+        .withChoices(choices, keys)
+}
+
+private fun PrintModePreferences.timeframesFor(layout: PrintLayout?, batch: Boolean): List<ChartTimeframe>? =
+    when (layout?.timeframesPerTrade) {
+        2 -> dualTimeframes ?: if (batch) batchDualTimeframes else analysisDualTimeframes
+        4 -> panelTimeframes ?: PrintTimeframePreset.EXECUTION.timeframes
+        else -> null
+    }
+
+@Composable
+private fun PrintChartControls(
+    chart: PrintChart,
+    original: PrintChart,
+    style: PrintStyle,
+    edit: PrintChartEdit,
+    enabled: Boolean,
+    enlarged: Boolean,
+    history: PrintPreviewEdits,
+    sources: List<AnalysisPrintView>,
+    onEnlarge: () -> Unit,
+    onEdit: (PrintChartEdit) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onAnalysisView: (AnalysisPrintView) -> Unit,
+) {
+    Text("${chart.position.symbol} · ${chart.timeframe.label}", style = MaterialTheme.typography.titleSmall)
+    Text("${chart.startTime.toString().replace('T', ' ')} – ${chart.endTime.toString().replace('T', ' ')}",
+        style = MaterialTheme.typography.bodySmall)
+    val cropped = chart.croppedFills(original, style)
+    if (cropped > 0) Text(
+        if (cropped == 1) "1 fill outside the chart" else "$cropped fills outside the chart",
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(enabled = enabled, onClick = onEnlarge) { Text(if (enlarged) "Back to page" else "Enlarge chart") }
+        TextButton(enabled = enabled && edit.price != null, onClick = { onEdit(edit.copy(price = null)) }) {
+            Text("Auto price")
+        }
+    }
+    Row {
+        TextButton(enabled = enabled && history.canUndo, onClick = onUndo) { Text("Undo") }
+        TextButton(enabled = enabled && history.canRedo, onClick = onRedo) { Text("Redo") }
+        TextButton(enabled = enabled && (edit.window != null || edit.price != null), onClick = {
+            onEdit(edit.copy(window = null, price = null))
+        }) { Text("Reset framing") }
+    }
+    if (sources.size == 1) {
+        TextButton(enabled = enabled, onClick = { onAnalysisView(sources.single()) }) { Text("Use Analysis view") }
+    } else if (sources.isNotEmpty()) {
+        PrintChoice("Use Analysis view", "Choose Analysis pane", sources, {
+            val first = it.interval.first.toString().replace('T', ' ')
+            val last = it.interval.last.toString().replace('T', ' ')
+            "Pane ${it.pane} · $first – $last"
+        }, enabled, onAnalysisView)
+    }
+    if (chart.intraday) {
+        val options = listOf(null, true, false)
+        fun label(value: Boolean?) = when (value) { true -> "On"; false -> "Off"; null -> "Follow preview" }
+        PrintChoice("Chart VWAP", label(edit.vwap), options, ::label, enabled) {
+            onEdit(edit.copy(vwap = it))
+        }
+    }
+    val volumes = listOf(null) + PrintVolume.entries
+    PrintChoice("Chart volume", edit.volume?.label ?: "Follow preview", volumes,
+        { it?.label ?: "Follow preview" }, enabled) {
+        onEdit(edit.copy(volume = it))
     }
 }
 

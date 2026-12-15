@@ -60,6 +60,13 @@ _Avoid_: Global tag, cross-portfolio tag
 A historical view of market bars surrounding a Position, with its executed Transactions marked against price. It does not represent live market activity.
 _Avoid_: Live chart
 
+**Print Chart**:
+A single chart on one sheet showing a Position or a group of Positions at one timeframe. An overview repeated on two sheets counts as two Print Charts.
+
+**Chart Framing**:
+The time and price ranges shown in a Print Chart. Two charts at the same timeframe can have different framing.
+_Avoid_: Page zoom
+
 **Position Date**:
 The New York exchange-local calendar date containing a US-stock day Position's opening and closing Transactions.
 _Avoid_: Import date, UTC date

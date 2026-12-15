@@ -95,7 +95,7 @@ internal class TradePrintable(private val document: TradePrintDocument) : Printa
         if (pageIndex !in document.pages.indices) return Printable.NO_SUCH_PAGE
         val layout = document.layout
         if (!format.matches(layout)) throw PrinterException("The printer changed the A4 paper size or orientation.")
-        val margins = document.margins
+        val margins = document.printerMargins ?: document.margins
         val contentWidth = layout.width.toDouble() - margins.left - margins.right
         val contentHeight = layout.height.toDouble() - margins.top - margins.bottom
         // The driver may report tighter margins when drawing the page. Keep the whole layout inside them.

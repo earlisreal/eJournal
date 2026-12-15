@@ -4,34 +4,22 @@ package io.earlisreal.ejournal.ui.printing
 
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.dp
 import io.earlisreal.ejournal.ui.chart.canvas.tradeSellMarkerColor
-import io.github.earlisreal.wickplot.BackgroundBand
-import io.github.earlisreal.wickplot.ChartAppearance
+import io.github.earlisreal.wickplot.CandlestickChartLayout
 import io.github.earlisreal.wickplot.ChartColors
 import io.github.earlisreal.wickplot.ChartViewport
-import io.github.earlisreal.wickplot.drawCandlestickChart
-import io.github.earlisreal.wickplot.layoutCandlestickChart
 import kotlin.math.floor
 
 // Wickplot 0.1.6 takes one sell color per chart. Reuse its layout so the per-fill
 // color overlay uses the same axes, fill-inclusive prices, and candle centers.
-internal fun DrawScope.drawGroupedCandlestickChart(
-    chart: PrintChart,
+internal fun DrawScope.drawGroupedMarkers(
+    markers: List<GroupedFillMarker>,
     viewport: ChartViewport,
     colors: ChartColors,
-    text: TextMeasurer,
-    appearance: ChartAppearance,
-    bands: List<BackgroundBand>,
+    layout: CandlestickChartLayout,
     grayscale: Boolean,
 ) {
-    val markers = chart.groupMarkers
-    val layout = layoutCandlestickChart(size, viewport, markers.map { it.marker }, chart.bars, appearance, text, false)
-    drawCandlestickChart(
-        chart.bars, emptyList(), viewport, colors, text, "", null, emptyList(), chart.intraday,
-        bands, null, appearance, layout,
-    )
     val radius = 6.dp.toPx()
     val visible = viewport.startIndex until viewport.startIndex + viewport.visibleBars
     val slotWidth = viewport.slotWidth(layout.plotWidth)

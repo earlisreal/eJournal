@@ -7,6 +7,7 @@ import io.earlisreal.ejournal.domain.marketdata.Bar
 import io.earlisreal.ejournal.domain.marketdata.BarAggregator
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.marketdata.PositionChartData
+import io.earlisreal.ejournal.domain.marketdata.VwapPoint
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.ui.chart.positionChartWindow
 import io.github.earlisreal.wickplot.BarWindow
@@ -97,6 +98,10 @@ internal data class PrintChart(
     val window: BarWindow = BarWindow(0, 0),
     val unavailable: String? = null,
     val groupMarkers: List<GroupedFillMarker> = emptyList(),
+    val vwap: List<VwapPoint> = emptyList(),
+    val showVwap: Boolean = false,
+    val volume: PrintVolume? = null,
+    val price: PrintPriceRange? = null,
 ) {
     val intraday get() = timeframe != ChartTimeframe.DAILY && timeframe != ChartTimeframe.WEEKLY
 }
@@ -108,6 +113,7 @@ internal data class TradePrintDocument(
     val margins: PrintMargins = PrintMargins(mmToPoints(style.marginMm)),
     val overlapVolume: Boolean = false,
     val groupedPages: Map<Int, GroupedPrintPage> = emptyMap(),
+    val printerMargins: PrintMargins? = null,
 ) {
     val printable get() = pages.any { page -> page.any { it.bars.isNotEmpty() } }
 
@@ -180,10 +186,11 @@ internal suspend fun loadPrintPages(
         return try {
             val raw = if (tf == ChartTimeframe.TEN_SEC) source.nativeTenSecondBars(position) else source.bars(position, tf)
             val dates = position.entryDatetime.date..position.exitDatetime.date
-            val bars = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf).bars else emptyList()
+            val aggregated = if (raw.any { it.timestamp.date in dates }) BarAggregator.aggregate(raw, tf) else null
+            val bars = aggregated?.bars.orEmpty()
             val window = positionChartWindow(bars, tf, position.entryDatetime, position.exitDatetime)
             if (window.visibleBars == 0) PrintChart(position, tf, unavailable = "${tf.label} data unavailable")
-            else PrintChart(position, tf, bars, window)
+            else PrintChart(position, tf, bars, window, vwap = aggregated?.vwap.orEmpty())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

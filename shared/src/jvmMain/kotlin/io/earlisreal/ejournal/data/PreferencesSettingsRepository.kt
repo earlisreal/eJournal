@@ -70,6 +70,14 @@ class PreferencesSettingsRepository(
         prefs.put(if (day) KEY_ANALYSIS_DAY else KEY_ANALYSIS_SWING, value)
     }
 
+    override fun getAnalysisSidebarOpen() = prefs.getBoolean(KEY_ANALYSIS_SIDEBAR_OPEN, true)
+
+    override fun setAnalysisSidebarOpen(open: Boolean) = prefs.putBoolean(KEY_ANALYSIS_SIDEBAR_OPEN, open)
+
+    override fun getAnalysisFillsExpanded() = prefs.getBoolean(KEY_ANALYSIS_FILLS_EXPANDED, false)
+
+    override fun setAnalysisFillsExpanded(expanded: Boolean) = prefs.putBoolean(KEY_ANALYSIS_FILLS_EXPANDED, expanded)
+
     override fun getOverlapVolume(): Boolean = prefs.getBoolean(KEY_OVERLAP_VOLUME, false)
 
     override fun setOverlapVolume(enabled: Boolean) {
@@ -103,6 +111,8 @@ class PreferencesSettingsRepository(
     }
 
     private companion object {
+        const val KEY_ANALYSIS_SIDEBAR_OPEN = "analysis_sidebar_open"
+        const val KEY_ANALYSIS_FILLS_EXPANDED = "analysis_fills_expanded"
         const val KEY_THEME = "theme_mode"
         const val KEY_PORTFOLIO = "filter_portfolio_id"
         const val KEY_PRESET = "filter_preset"

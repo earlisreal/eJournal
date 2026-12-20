@@ -138,6 +138,6 @@ private fun androidx.compose.foundation.layout.RowScope.NumCell(
 
 /** Day trades show HH:MM:SS; swing fills span days, so they are prefixed with MM/DD. */
 private fun formatTxnTime(dt: LocalDateTime, isDay: Boolean): String {
-    val time = "%02d:%02d:%02d".format(dt.hour, dt.minute, dt.second)
+    val time = formatClock(dt)
     return if (isDay) time else "%02d/%02d %s".format(dt.month.number, dt.day, time)
 }

@@ -29,6 +29,23 @@ class PreferencesSettingsRepositoryTest {
     }
 
     @Test
+    fun analysisSidebarAndFillsRestoreIndependently() {
+        val settings = PreferencesSettingsRepository(node)
+        assertEquals(true, settings.getAnalysisSidebarOpen())
+        assertEquals(false, settings.getAnalysisFillsExpanded())
+
+        for (open in listOf(true, false)) {
+            for (expanded in listOf(false, true)) {
+                settings.setAnalysisSidebarOpen(open)
+                settings.setAnalysisFillsExpanded(expanded)
+                val reopened = PreferencesSettingsRepository(node)
+                assertEquals(open, reopened.getAnalysisSidebarOpen())
+                assertEquals(expanded, reopened.getAnalysisFillsExpanded())
+            }
+        }
+    }
+
+    @Test
     fun overlapVolumeDefaultsToOffAndPersistsWhenChanged() {
         val settings = PreferencesSettingsRepository(node)
         assertEquals(false, settings.getOverlapVolume())

@@ -40,6 +40,12 @@ interface SettingsRepository {
     fun getAnalysisChartPreferences(day: Boolean): String? = null
     fun setAnalysisChartPreferences(day: Boolean, value: String) = Unit
 
+    fun getAnalysisSidebarOpen(): Boolean = true
+    fun setAnalysisSidebarOpen(open: Boolean) = Unit
+
+    fun getAnalysisFillsExpanded(): Boolean = false
+    fun setAnalysisFillsExpanded(expanded: Boolean) = Unit
+
     fun getOverlapVolume(): Boolean = false
     fun setOverlapVolume(enabled: Boolean) = Unit
 

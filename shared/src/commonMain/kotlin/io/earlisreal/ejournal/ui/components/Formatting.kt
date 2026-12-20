@@ -25,6 +25,9 @@ fun longDate(date: LocalDate): String = "${monthName(date.month.number)} ${date.
 /** Compact date label, e.g. "Jun 18". */
 fun shortDate(date: LocalDate): String = "${MONTHS_SHORT[date.month.number - 1]} ${date.day}"
 
+internal fun formatClock(time: LocalDateTime): String =
+    "%02d:%02d:%02d".format(time.hour, time.minute, time.second)
+
 /**
  * Adaptive duration label from a second count: "2d 4h", "3h 12m 5s", "12m 30s", or "45s".
  * Sub-day holds include seconds; multi-day holds collapse to days/hours.

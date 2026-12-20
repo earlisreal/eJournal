@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,15 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -39,7 +37,7 @@ import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.model.Market
 import io.earlisreal.ejournal.ui.chart.canvas.CandlestickCanvasChart
 import io.earlisreal.ejournal.ui.chart.positionChartWindow
-import io.earlisreal.ejournal.ui.components.AppTextButton
+import io.earlisreal.ejournal.ui.components.AnalysisAction
 import io.earlisreal.ejournal.ui.components.LoadingIndicator
 import io.earlisreal.ejournal.ui.printing.AnalysisPrintView
 import io.earlisreal.ejournal.ui.printing.PrintChartInterval
@@ -62,46 +60,72 @@ private val AnalysisLayout.cells: List<IntRect>
     }
 
 @Composable
-internal fun AnalysisChartToolbar(
-    state: AnalysisState,
-    isDay: Boolean,
-    focused: Boolean,
-    onLayoutChange: (AnalysisLayout) -> Unit,
-    onFocusToggle: () -> Unit,
-    onVwapToggle: () -> Unit,
-    onPrint: (() -> Unit)?,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.md),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        var expanded by remember { mutableStateOf(false) }
-        Box {
-            TextButton(
-                onClick = { expanded = true },
-                modifier = Modifier.semantics { contentDescription = "Layout: ${state.layout.label}" },
-            ) {
+internal fun AnalysisLayoutPicker(state: AnalysisState, isDay: Boolean, compact: Boolean, onSelect: (AnalysisLayout) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val label = "Layout: ${state.layout.label}"
+    Box {
+        AnalysisAction({ expanded = true }, Modifier.semantics { contentDescription = label }, label = label) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LayoutDiagram(state.layout)
-                Text(state.layout.label + " ▾", Modifier.padding(start = Spacing.xs))
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                AnalysisLayout.entries.filter { isDay || it.paneCount <= 2 }.forEach { layout ->
-                    DropdownMenuItem(
-                        text = { Text(layout.label) },
-                        leadingIcon = { LayoutDiagram(layout) },
-                        onClick = { expanded = false; onLayoutChange(layout) },
-                    )
-                }
+                Text(if (compact) "▾" else "${state.layout.label} ▾", style = MaterialTheme.typography.labelMedium)
             }
         }
-        FilterChip(selected = focused, onClick = onFocusToggle, label = { Text("Focus charts") })
-        if (state.panes.any { it.timeframe !in SWING_TIMEFRAMES }) {
-            FilterChip(selected = state.vwapEnabled, onClick = onVwapToggle, label = { Text("VWAP") })
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            AnalysisLayout.entries.filter { isDay || it.paneCount <= 2 }.forEach { layout ->
+                DropdownMenuItem(
+                    text = { Text(layout.label) },
+                    leadingIcon = { LayoutDiagram(layout) },
+                    onClick = { expanded = false; onSelect(layout) },
+                )
+            }
         }
-        if (onPrint != null) AppTextButton("Print chart…", onPrint)
     }
 }
+
+@Composable
+internal fun AnalysisTimeframePicker(
+    state: AnalysisState,
+    pane: AnalysisPane,
+    index: Int,
+    isDay: Boolean,
+    onSelect: (ChartTimeframe?) -> Unit,
+) {
+    var expanded by remember(state.positionVersion) { mutableStateOf(false) }
+    val label = if (isDay && pane.automatic) "Auto · ${pane.timeframe.label}" else pane.timeframe.label
+    Box {
+        AnalysisAction(
+            { expanded = true },
+            Modifier.semantics { contentDescription = "Chart ${index + 1} timeframe: $label" },
+        ) { Text("$label ▾", color = AppTheme.colors.accent, style = MaterialTheme.typography.labelMedium) }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            if (isDay) {
+                DropdownMenuItem(text = { Text("Auto") }, onClick = { expanded = false; onSelect(null) })
+            }
+            val timeframes = if (isDay) DAY_TIMEFRAMES else SWING_TIMEFRAMES
+            timeframes.filter { it != ChartTimeframe.TEN_SEC || state.position?.market == Market.US_STOCKS }.forEach { tf ->
+                DropdownMenuItem(
+                    text = { Text(if (tf == ChartTimeframe.TEN_SEC && !state.hasTenSecData) "10s · No data" else tf.label) },
+                    enabled = tf != ChartTimeframe.TEN_SEC || state.hasTenSecData,
+                    onClick = { expanded = false; onSelect(tf) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AnalysisResetButton(pane: AnalysisPane, index: Int, onReset: () -> Unit) {
+    val enabled = pane.canReset
+    AnalysisAction(
+        onReset, Modifier.semantics { contentDescription = "Reset chart ${index + 1}" }, enabled = enabled,
+    ) {
+        Text("Reset", color = if (enabled) AppTheme.colors.accent else AppTheme.colors.textMuted,
+            style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+internal val AnalysisPane.canReset: Boolean
+    get() = !loading && !chartData?.bars.isNullOrEmpty()
 
 @Composable
 private fun LayoutDiagram(layout: AnalysisLayout) {
@@ -125,6 +149,8 @@ internal fun AnalysisChartGrid(
     onTimeframeChange: (ChartTimeframe?, Int) -> Unit,
     overlapVolume: Boolean,
     printViews: MutableMap<Int, AnalysisPrintView>,
+    resetVersions: List<IntState>,
+    onReset: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cells = state.layout.cells
@@ -134,7 +160,10 @@ internal fun AnalysisChartGrid(
         content = {
             state.panes.forEachIndexed { index, pane ->
                 key(index) {
-                    ChartPane(state, pane, index, isDay, overlapVolume, printViews) { onTimeframeChange(it, index) }
+                    ChartPane(
+                        state, pane, index, isDay, overlapVolume, printViews, resetVersions[index],
+                        onReset = { onReset(index) }, onTimeframeChange = { onTimeframeChange(it, index) },
+                    )
                 }
             }
         },
@@ -165,9 +194,10 @@ private fun ChartPane(
     isDay: Boolean,
     overlapVolume: Boolean,
     printViews: MutableMap<Int, AnalysisPrintView>,
+    resetVersion: IntState,
+    onReset: () -> Unit,
     onTimeframeChange: (ChartTimeframe?) -> Unit,
 ) {
-    var resetVersion by remember { mutableIntStateOf(0) }
     val bars = pane.chartData?.bars
     val position = state.position
     val initialWindow = remember(bars, position, pane.timeframe) {
@@ -177,39 +207,17 @@ private fun ChartPane(
         }
     }
     Column(Modifier.background(AppTheme.colors.surface)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-            var expanded by remember(state.positionVersion) { mutableStateOf(false) }
-            val label = if (isDay && pane.automatic) "Auto · ${pane.timeframe.label}" else pane.timeframe.label
-            Box(Modifier.weight(1f)) {
-                TextButton(
-                    onClick = { expanded = true },
-                    contentPadding = PaddingValues(horizontal = Spacing.xs),
-                    modifier = Modifier.semantics { contentDescription = "Chart ${index + 1} timeframe: $label" },
-                ) { Text("$label ▾") }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    if (isDay) {
-                        DropdownMenuItem(
-                            text = { Text("Auto") },
-                            onClick = { expanded = false; onTimeframeChange(null) },
-                        )
-                    }
-                    val timeframes = if (isDay) DAY_TIMEFRAMES else SWING_TIMEFRAMES
-                    timeframes.filter { it != ChartTimeframe.TEN_SEC || state.position?.market == Market.US_STOCKS }.forEach { tf ->
-                        DropdownMenuItem(
-                            text = { Text(if (tf == ChartTimeframe.TEN_SEC && !state.hasTenSecData) "10s · No data" else tf.label) },
-                            enabled = tf != ChartTimeframe.TEN_SEC || state.hasTenSecData,
-                            onClick = { expanded = false; onTimeframeChange(tf) },
-                        )
-                    }
-                }
+        if (state.layout != AnalysisLayout.SINGLE) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AnalysisTimeframePicker(state, pane, index, isDay, onTimeframeChange)
+                AnalysisResetButton(pane, index, onReset)
             }
-            AppTextButton(
-                "Reset", { resetVersion++ },
-                modifier = Modifier.semantics { contentDescription = "Reset chart ${index + 1}" },
-                enabled = initialWindow != null && initialWindow.visibleBars > 0,
-            )
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().testTag("analysis-plot-${index + 1}"), contentAlignment = Alignment.Center) {
             when {
                 pane.loading -> LoadingIndicator()
                 initialWindow == null || initialWindow.visibleBars == 0 -> Column(Modifier.padding(Spacing.sm), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -224,7 +232,7 @@ private fun ChartPane(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                else -> key(state.positionVersion, pane.timeframe, resetVersion) {
+                else -> key(state.positionVersion, pane.timeframe, resetVersion.intValue) {
                     DisposableEffect(printViews, index) {
                         onDispose { printViews.remove(index) }
                     }

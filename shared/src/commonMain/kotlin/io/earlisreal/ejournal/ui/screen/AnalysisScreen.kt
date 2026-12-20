@@ -1,29 +1,23 @@
 package io.earlisreal.ejournal.ui.screen
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -31,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,19 +33,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.earlisreal.ejournal.data.repository.MarketDataRepository
 import io.earlisreal.ejournal.data.repository.SettingsRepository
@@ -62,21 +53,12 @@ import io.earlisreal.ejournal.domain.analytics.classifyTradeType
 import io.earlisreal.ejournal.domain.marketdata.ChartTimeframe
 import io.earlisreal.ejournal.domain.model.ClosedPosition
 import io.earlisreal.ejournal.domain.model.Tag
-import io.earlisreal.ejournal.domain.model.TradeDirection
 import io.earlisreal.ejournal.domain.model.defaultTagColors
+import io.earlisreal.ejournal.ui.components.AnalysisNavigation
 import io.earlisreal.ejournal.ui.components.EmptyState
 import io.earlisreal.ejournal.ui.components.ColumnVerticalScrollbar
-import io.earlisreal.ejournal.ui.components.PositionTransactionsTable
-import io.earlisreal.ejournal.ui.components.ShareQuantityText
-import io.earlisreal.ejournal.ui.components.TagChip
-import io.earlisreal.ejournal.ui.components.TagEditorMenu
 import io.earlisreal.ejournal.ui.components.TagManagerDialog
 import io.earlisreal.ejournal.ui.components.TradesNavList
-import io.earlisreal.ejournal.ui.components.formatHeldDuration
-import io.earlisreal.ejournal.domain.analytics.verifiedHoldSeconds
-import io.earlisreal.ejournal.ui.components.formatPriceDifference
-import io.earlisreal.ejournal.ui.components.longDate
-import io.earlisreal.ejournal.ui.components.signedMoney
 import io.earlisreal.ejournal.ui.shell.Destination
 import io.earlisreal.ejournal.ui.printing.AnalysisPrintView
 import kotlinx.coroutines.Job
@@ -85,12 +67,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import io.earlisreal.ejournal.ui.theme.AppTheme
-import io.earlisreal.ejournal.ui.theme.NumberTextStyle
 import io.earlisreal.ejournal.ui.theme.Spacing
-import io.earlisreal.ejournal.ui.theme.priceDifferenceColor
+import io.earlisreal.ejournal.ui.viewmodel.AnalysisLayout
 import io.earlisreal.ejournal.ui.viewmodel.AnalysisViewModel
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun AnalysisScreen(
     positions: List<ClosedPosition>,
@@ -170,7 +150,11 @@ internal fun AnalysisScreen(
     val position = state.position
     val firstPane = state.panes.firstOrNull()
     val isDay = position?.let { classifyTradeType(it) == TradeType.DAY } ?: false
-    var focusCharts by remember { mutableStateOf(false) }
+    var sidebarOpen by remember(settingsRepository) { mutableStateOf(settingsRepository.getAnalysisSidebarOpen()) }
+    var fillsExpanded by remember(settingsRepository) { mutableStateOf(settingsRepository.getAnalysisFillsExpanded()) }
+    val tradesListState = rememberLazyListState()
+    val resetVersions = remember { List(AnalysisLayout.FOUR.paneCount) { mutableIntStateOf(0) } }
+    val resetChart: (Int) -> Unit = { resetVersions[it].intValue++ }
 
     var noteText by remember { mutableStateOf("") }
     var noteLoadedForId by remember { mutableStateOf<Long?>(null) }
@@ -230,13 +214,36 @@ internal fun AnalysisScreen(
     // Arrow-key navigation: Up/Left → previous trade, Down/Right → next (both wrap around).
     // The root grabs focus on entry so keys work immediately.
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(sidebarOpen) { focusRequester.requestFocus() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(focusRequester)
-            .focusable()
+    val navigation: @Composable () -> Unit = {
+        AnalysisNavigation(
+            state.currentIndex, state.totalCount, sidebarOpen,
+            onPrevious = { navigateWithNote(vm::navigatePrev) },
+            onNext = { navigateWithNote(vm::navigateNext) },
+            onToggleSidebar = {
+                navigateWithNote {
+                    sidebarOpen = !sidebarOpen
+                    settingsRepository.setAnalysisSidebarOpen(sidebarOpen)
+                }
+            },
+        )
+    }
+    val back = onBack?.let { action -> { navigateWithNote(action) } }
+    val editableTags = position?.takeIf { portfolioId != null && positionId != null }?.let(::currentTagsFor)
+    val print = if (position != null && onPrint != null && firstPane != null) {
+        {
+            val views = state.panes.mapIndexedNotNull { index, pane ->
+                printViews[index]?.takeIf {
+                    !pane.loading && !pane.resolvingTimeframe && it.interval.timeframe == pane.timeframe
+                }
+            }
+            onPrint(position, firstPane.timeframe, views)
+        }
+    } else null
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().focusRequester(focusRequester).focusable()
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
@@ -246,109 +253,32 @@ internal fun AnalysisScreen(
                 }
             },
     ) {
-
-        // ── Breadcrumb ──────────────────────────────────────────────────────
-        if (onBack != null && sourceDestination != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(AppTheme.colors.surface)
-                    .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-            ) {
-                Text(
-                    "← ${sourceDestination.label}",
-                    color = AppTheme.colors.accent,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.clickable { navigateWithNote(onBack) },
-                )
-            }
-        }
-
-        // ── Main area: analysis column + right-side navigation and notes ────
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-
-                // ── Header bar ───────────────────────────────────────────────
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AppTheme.colors.surfaceElevated)
-                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (position != null) {
-                        val pnlColor = if (position.profitLoss >= 0) AppTheme.colors.profit else AppTheme.colors.loss
-                        val cost = position.averageEntryPrice * position.shares
-                        val pct = if (cost != 0.0) position.profitLoss / cost * 100.0 else 0.0
-                        Text(
-                            position.symbol,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = AppTheme.colors.textPrimary,
-                        )
-                        Spacer(Modifier.width(Spacing.sm))
-                        Text(
-                            "${signedMoney(position.profitLoss, symbol)} (${"%+.1f%%".format(pct)})",
-                            color = pnlColor,
-                            style = NumberTextStyle,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(end = Spacing.sm),
-                        )
-                        val side = if (position.direction == TradeDirection.SHORT) "Short" else "Long"
-                        ShareQuantityText(
-                            shares = position.shares,
-                            prefix = "$side · ${if (isDay) "Day" else "Swing"} · ",
-                            suffix = " sh · ${longDate(position.entryDatetime.date)}",
-                            color = AppTheme.colors.textMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1f))
-                    val total = state.totalCount
-                    val idx   = state.currentIndex
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        NavButton("◀", enabled = total > 1) { navigateWithNote(vm::navigatePrev) }
-                        Text(
-                            "${idx + 1} / $total",
-                            color = AppTheme.colors.textMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                        NavButton("▶", enabled = total > 1) { navigateWithNote(vm::navigateNext) }
-                    }
-                }
-
-                // ── Tags ─────────────────────────────────────────────────────
-                if (portfolioId != null && position != null && position.openingTransactionId != null) {
-                    TagEditRow(
-                        tags = currentTagsFor(position),
-                        allTags = allTags,
-                        onToggle = { toggleTag(position, it) },
-                        onCreate = { createAndAssignTag(position, it) },
-                        onManage = { showTagManager = true },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                    )
-                }
-
-                AnalysisChartToolbar(
-                    state = state,
-                    isDay = isDay,
-                    focused = focusCharts,
-                    onLayoutChange = vm::selectLayout,
-                    onFocusToggle = { navigateWithNote { focusCharts = !focusCharts } },
-                    onVwapToggle = vm::toggleVwap,
-                    onPrint = if (position != null && onPrint != null && firstPane != null && !firstPane.resolvingTimeframe) {
-                        {
-                            val views = state.panes.mapIndexedNotNull { index, pane ->
-                                printViews[index]?.takeIf {
-                                    !pane.loading && !pane.resolvingTimeframe && it.interval.timeframe == pane.timeframe
-                                }
-                            }
-                            onPrint(position, firstPane.timeframe, views)
+        val sidebarWidth = minOf(280.dp, maxWidth * 0.42f)
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                AnalysisHeader(
+                    hasTagsEditor = editableTags != null,
+                    identity = { compact ->
+                        AnalysisIdentity(position, isDay, symbol, compact, sourceDestination, back)
+                    },
+                    tags = { compact ->
+                        if (editableTags != null && positionId != null) {
+                            AnalysisTags(
+                                positionId, editableTags, allTags, compact,
+                                onToggle = { toggleTag(position, it) },
+                                onCreate = { createAndAssignTag(position, it) },
+                                onManage = { showTagManager = true },
+                            )
                         }
-                    } else null,
+                    },
+                    tools = { compact, printInMenu ->
+                        AnalysisChartTools(
+                            state, isDay, compact, printInMenu, vm::selectLayout,
+                            { vm.selectTimeframe(it, 0) }, { resetChart(0) }, vm::toggleVwap,
+                            printEnabled = firstPane?.resolvingTimeframe == false, onPrint = print,
+                        )
+                    },
+                    navigation = navigation.takeUnless { sidebarOpen },
                 )
                 AnalysisChartGrid(
                     overlapVolume = overlapVolume,
@@ -356,60 +286,27 @@ internal fun AnalysisScreen(
                     state = state,
                     isDay = isDay,
                     onTimeframeChange = vm::selectTimeframe,
+                    resetVersions = resetVersions,
+                    onReset = resetChart,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-
-                // ── Transactions table ───────────────────────────────────────
-                if (!focusCharts && position != null && position.transactions.isNotEmpty()) {
-                    PositionTransactionsTable(
-                        position = position,
-                        symbol = symbol,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                    )
-                }
-
-                // ── Summary bar ──────────────────────────────────────────────
-                // FlowRow so the stat cells wrap onto a second line when the window is
-                // narrow, instead of being squeezed to zero width (which forces the
-                // trailing values to wrap one character per line).
-                if (!focusCharts && position != null) {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AppTheme.colors.surfaceElevated)
-                            .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    ) {
-                        val pnlColor = if (position.profitLoss >= 0) AppTheme.colors.profit else AppTheme.colors.loss
-                        val averageDifference = position.averagePriceDifference
-                        val averageDifferenceColor = AppTheme.colors.priceDifferenceColor(averageDifference)
-                        StatCell("Net P/L", signedMoney(position.profitLoss, symbol), valueColor = pnlColor)
-                        StatCell("Avg Entry", "%.2f".format(position.averageEntryPrice))
-                        StatCell("Avg Exit",  "%.2f".format(position.averageExitPrice))
-                        StatCell("Avg diff", formatPriceDifference(averageDifference), valueColor = averageDifferenceColor)
-                        StatCell("Shares") {
-                            ShareQuantityText(position.shares, style = NumberTextStyle, color = AppTheme.colors.textPrimary)
-                        }
-                        StatCell("Fees",     "%.2f".format(position.fees))
-                        StatCell("Entry",    "%02d:%02d:%02d".format(position.entryDatetime.hour, position.entryDatetime.minute, position.entryDatetime.second))
-                        StatCell("Exit",     "%02d:%02d:%02d".format(position.exitDatetime.hour,  position.exitDatetime.minute,  position.exitDatetime.second))
-                        StatCell("Hold",     position.verifiedHoldSeconds()?.let { formatHeldDuration(it.toLong(), isDay) } ?: "Unverified")
+                if (position != null) {
+                    AnalysisFills(position, symbol, isDay, fillsExpanded) {
+                        fillsExpanded = !fillsExpanded
+                        settingsRepository.setAnalysisFillsExpanded(fillsExpanded)
                     }
                 }
             }
-
-            if (!focusCharts) {
+            if (sidebarOpen) {
                 VerticalDivider(color = AppTheme.colors.border)
-
-                Column(modifier = Modifier.width(280.dp).fillMaxHeight()) {
+                Column(modifier = Modifier.width(sidebarWidth).fillMaxHeight()) {
                     TradesNavList(
                         positions = positions,
                         currentIndex = state.currentIndex,
                         onSelect = { navigateWithNote { vm.navigateTo(it) } },
                         symbol = symbol,
+                        listState = tradesListState,
+                        headingActions = navigation,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     HorizontalDivider(color = AppTheme.colors.border)
@@ -423,9 +320,7 @@ internal fun AnalysisScreen(
                             scrollState = noteScrollState,
                             onReadyForId = { noteEditorReadyForId = it },
                             onValueChange = ::scheduleNoteSave,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                            modifier = Modifier.weight(1f).fillMaxWidth()
                                 .padding(horizontal = Spacing.md, vertical = Spacing.xs),
                         )
                     }
@@ -519,77 +414,4 @@ private fun PositionNoteEditor(
             )
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TagEditRow(
-    tags: List<Tag>,
-    allTags: List<Tag>,
-    onToggle: (Tag) -> Unit,
-    onCreate: (String) -> Unit,
-    onManage: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            "Tags",
-            color = AppTheme.colors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(end = 4.dp),
-        )
-        tags.forEach { TagChip(it, onRemove = { onToggle(it) }) }
-        Box {
-            Text(
-                "＋ Tag",
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { expanded = true }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                color = AppTheme.colors.accent,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            TagEditorMenu(
-                expanded = expanded,
-                allTags = allTags,
-                selectedIds = tags.mapTo(mutableSetOf()) { it.id },
-                onToggle = onToggle,
-                onCreate = onCreate,
-                onManage = { expanded = false; onManage() },
-                onDismiss = { expanded = false },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatCell(label: String, value: String, valueColor: Color = AppTheme.colors.textPrimary) {
-    StatCell(label) { Text(value, color = valueColor, style = NumberTextStyle) }
-}
-
-@Composable
-private fun StatCell(label: String, content: @Composable () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = AppTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall)
-        content()
-    }
-}
-
-@Composable
-private fun NavButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        modifier = Modifier
-            .background(AppTheme.colors.surfaceElevated, RoundedCornerShape(4.dp))
-            .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        color = if (enabled) AppTheme.colors.textPrimary else AppTheme.colors.textMuted,
-        style = MaterialTheme.typography.labelSmall,
-    )
 }

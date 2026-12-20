@@ -34,6 +34,7 @@ import io.earlisreal.ejournal.ui.chart.canvas.vwapFor
 import io.earlisreal.ejournal.ui.chart.canvas.tradeBuyMarkerColor
 import io.earlisreal.ejournal.ui.chart.canvas.tradeSellMarkerColor
 import io.earlisreal.ejournal.ui.components.signedMoney
+import io.earlisreal.ejournal.ui.theme.lightAppColors
 import io.github.earlisreal.wickplot.ChartAppearance
 import io.github.earlisreal.wickplot.BackgroundBand
 import io.github.earlisreal.wickplot.ChartColors
@@ -293,7 +294,7 @@ private fun DrawScope.drawPrintChart(
             val to = (chart.window.startIndex + chart.window.visibleBars + 1).coerceAtMost(chart.bars.size)
             val points = vwapFor(chart.bars, chart.vwap, from, to)
             if (points.isEmpty()) emptyList() else listOf(LineOverlay(
-                points, "VWAP", if (style.grayscale) Color(0xFF555555) else Color(0xFF215DA8), 1.4f,
+                points, "VWAP", if (style.grayscale) Color(0xFF555555) else lightAppColors.profit, 1.4f,
             ))
         } else emptyList()
 

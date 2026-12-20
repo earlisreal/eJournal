@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -208,6 +209,9 @@ fun CalendarScreen(
                             )
                         }
                     } else {
+                        // Keep the detail heading and first entry visible below the scrollable weeks.
+                        val detailSpace = minOf(128.dp, maxHeight / 2)
+                        val gridLimit = (maxHeight - detailSpace - Spacing.lg).coerceAtLeast(0.dp)
                         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
                             MonthGrid(
                                 grid = state.grid,
@@ -220,7 +224,7 @@ fun CalendarScreen(
                                 onSelectDay = vm::selectDay,
                                 onSelectWeek = vm::selectWeek,
                                 symbol = symbol,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(max = gridLimit),
                             )
                             DayDetailPanel(
                                 heading = detailHeading,

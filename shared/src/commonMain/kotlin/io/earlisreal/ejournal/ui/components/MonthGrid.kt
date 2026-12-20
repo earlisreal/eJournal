@@ -4,20 +4,31 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,31 +72,60 @@ fun MonthGrid(
                 )
             }
         }
-        grid.chunked(7).forEach { week ->
+        WeekRows(grid.chunked(7)) { week ->
             val weekPnl = week.sumOf { summaries[it]?.netPnl ?: 0.0 }
             val hasPositions = week.any { (summaries[it]?.tradeCount ?: 0) > 0 }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                week.forEach { date ->
-                    DayCell(
-                        date = date,
-                        summary = summaries[date],
-                        isAdjacent = date.year != displayedYear || date.month.number != displayedMonth,
-                        isToday = date == today,
-                        isSelected = date == selectedDate,
-                        onClick = { onSelectDay(date) },
-                        symbol = symbol,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                WeekPnlCell(
-                    pnl = weekPnl,
-                    hasPositions = hasPositions,
-                    isSelected = week.firstOrNull() == selectedWeekStart,
-                    onClick = { if (hasPositions) onSelectWeek(week.first()) },
+            week.forEach { date ->
+                DayCell(
+                    date = date,
+                    summary = summaries[date],
+                    isAdjacent = date.year != displayedYear || date.month.number != displayedMonth,
+                    isToday = date == today,
+                    isSelected = date == selectedDate,
+                    onClick = { onSelectDay(date) },
                     symbol = symbol,
                     modifier = Modifier.weight(1f),
                 )
             }
+            WeekPnlCell(
+                pnl = weekPnl,
+                hasPositions = hasPositions,
+                isSelected = week.firstOrNull() == selectedWeekStart,
+                onClick = { if (hasPositions) onSelectWeek(week.first()) },
+                symbol = symbol,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeekRows(
+    weeks: List<List<LocalDate>>,
+    cells: @Composable RowScope.(List<LocalDate>) -> Unit,
+) {
+    if (weeks.isEmpty()) return
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // The header and its gap have already been measured. Round once in pixels so
+        // fractional display scales cannot push the final week past the bottom.
+        val rowHeight = with(LocalDensity.current) {
+            val gap = Spacing.xs.roundToPx()
+            val cellWidth = (constraints.maxWidth - 7 * gap) / 8f
+            val available = (constraints.maxHeight - (weeks.size - 1) * gap) / weeks.size
+            minOf((cellWidth / 1.3f).toInt(), available).coerceAtLeast(0).toDp()
+        }
+        val scroll = key(weeks.first().first()) { rememberScrollState() }
+        Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            weeks.forEach { week ->
+                // Allow the tallest cell's text and padding to set a readable minimum.
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = rowHeight).height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) { cells(week) }
+            }
+        }
+        Box(Modifier.matchParentSize()) {
+            ColumnVerticalScrollbar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }
@@ -122,7 +162,7 @@ private fun DayCell(
     }
     Column(
         modifier = modifier
-            .aspectRatio(1.3f)
+            .fillMaxHeight()
             .clip(CellShape)
             .background(tint)
             .border(if (isSelected || isToday) 1.5.dp else 1.dp, borderColor, CellShape)
@@ -179,7 +219,7 @@ private fun WeekPnlCell(
     }
     Column(
         modifier = modifier
-            .aspectRatio(1.3f)
+            .fillMaxHeight()
             .clip(CellShape)
             .background(tint)
             .border(if (isSelected) 1.5.dp else 1.dp, borderColor, CellShape)

@@ -9,6 +9,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.appendPathSegments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
@@ -90,6 +91,30 @@ class AlpacaBrokerClientImpl(
             is ActivityRowsResult.Success -> result.rows
             ActivityRowsResult.InvalidCredentials -> return AlpacaFetchResult.InvalidCredentials
             is ActivityRowsResult.Error -> return AlpacaFetchResult.NetworkError(result.message)
+        }
+
+        // Individual lookups can still find historical equities omitted by the bulk endpoint.
+        val missingSymbols = fillRows.mapNotNull { it.fillSymbol()?.uppercase() }.toSet() - usEquitySymbols
+        for (symbol in missingSymbols) {
+            if (isOccOptionSymbol(symbol)) continue
+            when (val result = requestWithRetry(credentials, "/v2/assets") {
+                url { appendPathSegments(symbol, encodeSlash = true) }
+            }) {
+                is RequestResult.Failure -> return AlpacaFetchResult.NetworkError(result.message)
+                is RequestResult.Response -> when {
+                    result.status == HttpStatusCode.NotFound -> continue
+                    result.status == HttpStatusCode.Unauthorized || result.status == HttpStatusCode.Forbidden ->
+                        return AlpacaFetchResult.InvalidCredentials
+                    result.status.value >= 400 -> return AlpacaFetchResult.NetworkError(result.errorMessage())
+                    else -> {
+                        val assetClass = runCatching {
+                            (json.parseToJsonElement(result.body) as? JsonObject)?.assetClass()
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                            ?: return AlpacaFetchResult.NetworkError("Invalid Alpaca asset response for $symbol")
+                        if (assetClass.equals("us_equity", ignoreCase = true)) usEquitySymbols.add(symbol)
+                    }
+                }
+            }
         }
 
         val fills = fillRows.map { it.toFillActivity(usEquitySymbols) }
@@ -232,14 +257,14 @@ class AlpacaBrokerClientImpl(
         RawActivityPage(rows, nextPageToken)
     }
 
-    private fun parseUsEquitySymbols(body: String): Result<Set<String>> = runCatching {
+    private fun parseUsEquitySymbols(body: String): Result<MutableSet<String>> = runCatching {
         val root = json.parseToJsonElement(body) as? JsonArray
             ?: error("asset response is not an array")
-        buildSet {
+        mutableSetOf<String>().apply {
             root.forEach { element ->
                 val asset = element as? JsonObject ?: return@forEach
                 val symbol = asset.text("symbol") ?: return@forEach
-                val assetClass = asset.text("class") ?: asset.text("asset_class")
+                val assetClass = asset.assetClass()
                 if (assetClass == null || assetClass.equals("us_equity", ignoreCase = true)) {
                     val normalized = symbol.trim().uppercase()
                     add(normalized)
@@ -250,7 +275,7 @@ class AlpacaBrokerClientImpl(
     }
 
     private fun JsonObject.toFillActivity(usEquitySymbols: Set<String>): AlpacaFillActivity {
-        val symbol = text("symbol")?.trim()?.takeIf { it.isNotEmpty() }
+        val symbol = fillSymbol()
         val assetClass = when {
             symbol == null -> AlpacaFillAssetClass.OTHER
             isOccOptionSymbol(symbol) -> AlpacaFillAssetClass.OPTION
@@ -309,6 +334,10 @@ class AlpacaBrokerClientImpl(
 
     private fun JsonObject.text(key: String): String? =
         (this[key] as? JsonPrimitive)?.content
+
+    private fun JsonObject.assetClass(): String? = text("class") ?: text("asset_class")
+
+    private fun JsonObject.fillSymbol(): String? = text("symbol")?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun JsonObject.number(key: String): Double? =
         text(key)?.toDoubleOrNull()

@@ -123,6 +123,29 @@ class AlpacaBrokerClientImplTest {
     }
 
     @Test
+    fun `imports all fills for an inactive equity omitted from the bulk asset list`() = runTest {
+        val (client, engine) = client { request ->
+            when (request.url.encodedPath) {
+                "/v2/account" -> json(account())
+                "/v2/account/activities/FILL" -> json(
+                    "[${fill("entry", symbol = "BOLD", qty = "63")}," +
+                        fill("first-exit", symbol = "BOLD", side = "sell", qty = "31") + "," +
+                        fill("last-exit", symbol = "BOLD", side = "sell", qty = "32") + "]",
+                )
+                "/v2/assets/BOLD" -> json("""{"symbol":"BOLD","class":"us_equity","status":"inactive"}""")
+                else -> error("Unexpected request: ${request.url.encodedPath}")
+            }
+        }
+
+        val result = assertIs<AlpacaFetchResult.Success>(
+            client.fetchFills(AlpacaBrokerCredentials("key-id", "secret", AlpacaEnvironment.PAPER), 7L, null, null),
+        )
+        assertEquals(listOf(63.0, 31.0, 32.0), result.transactions.map { it.shares })
+        assertTrue(result.fills.all { it.assetClass == AlpacaFillAssetClass.US_EQUITY })
+        assertEquals(1, engine.requestHistory.count { it.url.encodedPath == "/v2/assets/BOLD" })
+    }
+
+    @Test
     fun `fetches structured fee activities with the same window`() = runTest {
         val fee = """
             [{"id":"fee-1","activity_sub_type":"REG","date":"2026-06-10","created_at":"2026-06-11T01:00:00Z","status":"executed","currency":"USD","net_amount":"-0.12"}]
@@ -155,14 +178,19 @@ class AlpacaBrokerClientImplTest {
                 [{"symbol":"AAPL","class":"us_equity"}]
             """.trimIndent(),
         ) { request ->
-            if (request.url.encodedPath == "/v2/account") json(account())
-                else json(
+            when (request.url.encodedPath) {
+                "/v2/account" -> json(account())
+                "/v2/account/activities/FILL" -> json(
                     "[${fill("stock", side = "sell")}," +
                         fill("crypto", symbol = "BTC/USD") + "," +
                         fill("legacy-btc", symbol = "BTCUSD") + "," +
                         fill("legacy-eth", symbol = "ETHUSD") + "," +
                         fill("option", symbol = "AAPL  260619C00150000") + "]",
                 )
+                "/v2/assets/BTC%2FUSD", "/v2/assets/BTCUSD" -> json("""{"symbol":"BTC/USD","class":"crypto"}""")
+                "/v2/assets/ETHUSD" -> json("{}", HttpStatusCode.NotFound)
+                else -> error("Unexpected request: ${request.url.encodedPath}")
+            }
         }
 
         val result = assertIs<AlpacaFetchResult.Success>(client.fetchFills(AlpacaBrokerCredentials("key-id", "secret", AlpacaEnvironment.PAPER), 7L, null, null))
